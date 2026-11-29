@@ -1004,7 +1004,9 @@ export default function Home() {
     : hasScript ? sessionTitle(generatedSets[0].input) : 'RealTalk';
 
   return (
-    <main className="flex flex-col h-dvh bg-[#F8FAFC] dark:bg-slate-900 text-slate-800 dark:text-slate-200 overflow-hidden font-sans relative">
+    // Pinned to the window, not sized with dvh: in the installed Android app 100dvh resolved about
+    // 50px too tall after a reload, which pushed the player off the screen.
+    <main className="fixed inset-0 flex flex-col bg-[#F8FAFC] dark:bg-slate-900 text-slate-800 dark:text-slate-200 overflow-hidden font-sans">
       <HeaderBar
         title={headerTitle}
         busy={loading}
