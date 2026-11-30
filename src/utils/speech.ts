@@ -29,7 +29,9 @@ const FREE_VOICES: Record<SpeechLanguage, Record<Gender, [FreeVoice, FreeVoice]>
     male: [{ name: 'en-US-ChristopherNeural', pitch: 'default' }, { name: 'en-US-GuyNeural', pitch: 'default' }],
   },
 };
-const FREE_ATTEMPTS = 3;
+const FREE_ATTEMPTS = 5;
+// No new attempt after this long: the server function itself only lives 60s.
+const FREE_BUDGET_MS = 20000;
 
 interface FreeVoice { name: string; pitch: string }
 
@@ -97,6 +99,7 @@ export async function speakGemini(text: string, language: SpeechLanguage, voice:
 /** Free: the reader built into the Edge browser. Refuses some requests when several come at once, so it asks again. */
 export async function speakFree(text: string, language: SpeechLanguage, voice: SpeakerVoice): Promise<Audio> {
   const { name, pitch } = FREE_VOICES[language][voice.gender][voice.nth];
+  const startedAt = Date.now();
   for (let attempt = 1; ; attempt++) {
     try {
       const reader = new EdgeTTS({
@@ -109,7 +112,7 @@ export async function speakFree(text: string, language: SpeechLanguage, voice: S
       return { data: Buffer.concat(chunks).toString('base64'), mime: 'audio/mpeg' };
     } catch (error) {
       // 403 = the service changed its rules; asking again cannot help.
-      if (attempt >= FREE_ATTEMPTS || /403/.test(String(error))) throw error;
+      if (attempt >= FREE_ATTEMPTS || Date.now() - startedAt > FREE_BUDGET_MS || /403/.test(String(error))) throw error;
       await pause(500 * attempt);
     }
   }
