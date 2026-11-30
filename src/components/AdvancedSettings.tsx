@@ -3,15 +3,18 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Settings, X } from 'lucide-react';
 import { MODELS } from '../constants/models';
+import { VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VoiceEngine } from '../constants/voices';
 import { ThemePref, THEME_OPTIONS } from '../utils/theme';
 import { isOfflineReady, offlineSupported } from '../utils/offline';
 
 interface AdvancedSettingsProps {
   apiKey: string;
   modelType: string;
+  voiceEngine: VoiceEngine;
   theme: ThemePref;
   onApiKeyChange: (key: string) => void;
   onModelChange: (model: string) => void;
+  onVoiceEngineChange: (engine: VoiceEngine) => void;
   onThemeChange: (theme: ThemePref) => void;
   onClose: () => void;
 }
@@ -21,7 +24,7 @@ const LABEL = 'text-sm font-bold text-slate-700 dark:text-slate-300';
 const HINT = 'text-[11px] text-slate-500 dark:text-slate-400';
 
 export default function AdvancedSettings({
-  apiKey, modelType, theme, onApiKeyChange, onModelChange, onThemeChange, onClose,
+  apiKey, modelType, voiceEngine, theme, onApiKeyChange, onModelChange, onVoiceEngineChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   const [offlineReady, setOfflineReady] = useState(false);
   useEffect(() => {
@@ -40,7 +43,7 @@ export default function AdvancedSettings({
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">설정</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">키 · 화면 · 모델</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">키 · 음성 · 화면 · 모델</p>
             </div>
           </div>
           <button onClick={onClose} aria-label="설정 닫기" className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-colors">
@@ -68,6 +71,25 @@ export default function AdvancedSettings({
               />
               <Check size={18} className={`absolute right-4 top-1/2 -translate-y-1/2 text-emerald-500 dark:text-emerald-400 transition-all ${apiKey.length > 20 ? 'opacity-100' : 'opacity-0'}`} />
             </div>
+          </div>
+
+          <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
+            <span className={LABEL}>음성</span>
+            <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+              {VOICE_ENGINES.map(engine => (
+                <button
+                  key={engine}
+                  onClick={() => onVoiceEngineChange(engine)}
+                  aria-pressed={voiceEngine === engine}
+                  className={`flex-1 py-2 text-sm font-bold transition-colors ${voiceEngine === engine
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
+                >
+                  {VOICE_ENGINE_LABEL[engine]}
+                </button>
+              ))}
+            </div>
+            <p className={HINT}>{VOICE_ENGINE_HINT[voiceEngine]} 다음에 만드는 대본부터 바뀌어요.</p>
           </div>
 
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">

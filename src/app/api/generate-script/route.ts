@@ -83,14 +83,19 @@ export async function POST(req: NextRequest) {
     const data = await generateContentWithRetry(model, prompt, {
       validate: (result) => {
         const json = parseModelJson<DialogueResult>(result);
-        if (!Array.isArray(json?.script) || json.script.length === 0) {
+        if (!Array.isArray(json?.script) || !json.script.some(line => line?.text?.trim())) {
           throw new BadModelOutputError('Model returned an empty script');
         }
         return json;
       },
     });
 
-    return NextResponse.json(data);
+    // The model sometimes pads a line with blank lines, which would be shown and read as pauses.
+    const script = data.script
+      .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
+      .filter(line => line.text);
+
+    return NextResponse.json({ ...data, script });
   } catch (error: unknown) {
     const failure = classifyGeminiError(error);
     console.error(`[API] Error generating script (${failure.reason}):`, failure.message);

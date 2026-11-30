@@ -24,9 +24,12 @@ export function useMediaSession(
   const handlersRef = useRef(handlers);
   const generatedSetsRef = useRef(config.generatedSets);
 
+  const isPlayingRef = useRef(config.isPlaying);
+
   useEffect(() => {
     handlersRef.current = handlers;
-  }, [handlers]);
+    isPlayingRef.current = config.isPlaying;
+  }, [handlers, config.isPlaying]);
 
   useEffect(() => {
     generatedSetsRef.current = config.generatedSets;
@@ -55,8 +58,8 @@ export function useMediaSession(
       }
     }
 
-    navigator.mediaSession.setActionHandler('play', () => handlersRef.current.togglePlay());
-    navigator.mediaSession.setActionHandler('pause', () => handlersRef.current.togglePlay());
+    navigator.mediaSession.setActionHandler('play', () => { if (!isPlayingRef.current) handlersRef.current.togglePlay(); });
+    navigator.mediaSession.setActionHandler('pause', () => { if (isPlayingRef.current) handlersRef.current.togglePlay(); });
     navigator.mediaSession.setActionHandler('previoustrack', () => handlersRef.current.handlePrev());
     navigator.mediaSession.setActionHandler('nexttrack', () => handlersRef.current.handleNext());
     navigator.mediaSession.setActionHandler('seekto', (details) => {

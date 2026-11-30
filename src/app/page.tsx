@@ -9,6 +9,7 @@ import { DEFAULT_MODEL, resolveModel } from '../constants/models';
 import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, RetryInfo, userMessage } from '../utils/apiRetry';
 import { readLocal, writeLocal } from '../utils/safeStorage';
 import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStorage } from '../utils/offline';
+import { VoiceEngine, normalizeVoiceEngine } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { sessionTitle } from '../utils/sessionTitle';
 import { usePlaybackReducer } from '../hooks/usePlaybackReducer';
@@ -30,10 +31,23 @@ import ConfirmModal from '../components/ConfirmModal';
 // Word analysis is requested in small batches sent side by side (measured 2026-11-18:
 // 3 lines per batch answers in about 7s; one big request took 20-55s).
 const ANALYSIS_CONCURRENCY = 4;
+// Lines per voice request. The answer carries the audio, and the host refuses answers over 4.5 MB.
+const VOICE_BATCH = 8;
+const INPUT_MAX = 2000;
 const analysisBatchSize = (lineCount: number) => (lineCount <= 12 ? 3 : 4);
 
 // Word notes are open so that a sentence opened by tapping shows its full explanation.
 const DRILL_VIEW_START = { showAnalysis: false, showBreakdown: true };
+
+type Gender = 'male' | 'female';
+type VoiceLine = Pick<ScriptItem, 'text' | 'speaker' | 'gender'> & { idx: number };
+
+const voiceLines = (script: ScriptItem[]): VoiceLine[] =>
+  script.map((l, i) => ({ idx: l.segmentIndex ?? i, text: l.text, speaker: l.speaker, gender: l.gender }));
+
+interface VoiceResponse {
+  segments: { idx: number; audioContent: string; mime: string; spare: boolean }[];
+}
 
 interface AnalysisResponse {
   items: { index: number; word_analysis: WordAnalysisObj[] }[];
@@ -49,9 +63,9 @@ export default function Home() {
   const [modelType, setModelType] = useState<string>(DEFAULT_MODEL);
   const [input, setInput] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>('free');
   const [turnCount, setTurnCount] = useState(3);
   const [mode, setMode] = useState<'roleplay' | 'analysis'>('roleplay');
-  const [accentMode, setAccentMode] = useState('standard-simulated');
   const [vietnameseAccent, setVietnameseAccent] = useState<'north' | 'south'>('south');
 
   // --- Loading State ---
@@ -60,6 +74,10 @@ export default function Home() {
   const [progress, setProgress] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [analysisNote, setAnalysisNote] = useState('');
+  // Lines that got the one-voice spare reader, and whether the voice notice was closed or is being retried.
+  const [spareLines, setSpareLines] = useState<number[]>([]);
+  const [voiceNoticeClosed, setVoiceNoticeClosed] = useState(false);
+  const [voiceRetrying, setVoiceRetrying] = useState(false);
 
   // --- Data State ---
   const [generatedSets, setGeneratedSets] = useState<GeneratedSet[]>([]);
@@ -122,6 +140,11 @@ export default function Home() {
   const repeatModeRef = useRef(repeatMode);
   const languageRef = useRef(language);
   const isGeneratingRef = useRef(false);
+  // The script exactly as it was opened from the saved list: nothing to save until it changes.
+  const openedSetsRef = useRef<GeneratedSet[] | null>(null);
+  const deletedIdsRef = useRef<Set<string>>(new Set());
+  const mergeJobRef = useRef(0);
+  const mergedUrlRef = useRef<string | null>(null);
   // Id of the set currently on screen; late analysis answers for an older set are dropped.
   const activeSetIdRef = useRef<string | null>(null);
   // History saves run one after another so an older snapshot cannot overwrite a newer one.
@@ -163,11 +186,18 @@ export default function Home() {
       if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
     });
 
+    mergeJobRef.current++;
+    if (mergedUrlRef.current) URL.revokeObjectURL(mergedUrlRef.current);
+    mergedUrlRef.current = null;
+
     setAudioUrls({});
     setAudioUrlsSouth({});
     setMergedAudioUrl(null);
     setIsMergedMode(false);
-  }, []);
+    setIsMerging(false);
+    setSpareLines([]);
+    setVoiceNoticeClosed(false);
+  }, [dispatch]);
 
   useEffect(() => {
     return () => cleanupAudio();
@@ -176,6 +206,9 @@ export default function Home() {
   // --- Audio Merge ---
   const mergeAudio = async (urls: AudioMap) => {
     if (Object.keys(urls).length === 0) return;
+    // A merge that finishes after another script was opened must not replace that script's sound.
+    const job = ++mergeJobRef.current;
+    const isStale = () => mergeJobRef.current !== job;
     setIsMerging(true);
     try {
       const sortedIndices = Object.keys(urls).map(Number).sort((a, b) => a - b);
@@ -186,20 +219,24 @@ export default function Home() {
       }
 
       const { blob, timeline: wavTimeline } = await mergeAudioToWav(blobs);
+      if (isStale()) return;
       const mappedTimeline = wavTimeline.map((item, i) => ({
         ...item,
         index: sortedIndices[i]
       }));
 
       const combinedUrl = URL.createObjectURL(blob);
+      if (mergedUrlRef.current) URL.revokeObjectURL(mergedUrlRef.current);
+      mergedUrlRef.current = combinedUrl;
       setMergedAudioUrl(combinedUrl);
       setAudioTimeline(mappedTimeline);
       setIsMergedMode(true);
     } catch (e) {
+      if (isStale()) return;
       console.error("Merge failed", e);
       setIsMergedMode(false);
     } finally {
-      setIsMerging(false);
+      if (!isStale()) setIsMerging(false);
     }
   };
 
@@ -226,9 +263,13 @@ export default function Home() {
     if (mode === 'sentence') {
       return { index: currentIdx, url: getUrlForIndex(currentIdx) };
     }
-    let nextIdx = currentIdx + 1;
-    if (nextIdx >= total) nextIdx = 0;
-    return { index: nextIdx, url: getUrlForIndex(nextIdx) };
+    // Lines without a voice are skipped.
+    for (let step = 1; step <= total; step++) {
+      const index = (currentIdx + step) % total;
+      const url = getUrlForIndex(index);
+      if (url) return { index, url };
+    }
+    return null;
   }, [getUrlForIndex]);
 
   const preloadNextTrack = React.useCallback((nextStep: { index: number, url?: string } | null, targetPlayer: 'A' | 'B') => {
@@ -254,86 +295,68 @@ export default function Home() {
   }, [currentSentenceIndex, viewAnalysis, scrollToActive, composeOpen, sessionId]);
 
   // --- Playback Controls ---
-  const togglePlay = React.useCallback(() => {
-    const currentIdx = currentSentenceIndexRef.current;
+  const activeElement = React.useCallback(() => {
+    const key = activePlayerRef.current;
+    return key === 'Merged' ? mergedAudioRef.current : key === 'A' ? audioRefA.current : audioRefB.current;
+  }, []);
 
-    if (currentIdx === -1 && totalSentences > 0) {
-      const url = getUrlForIndex(0);
-      if (!url) return;
-      handlersRef.current.playSentence?.(0);
+  // The play icon follows what really happens: a refused start must not leave it on "playing".
+  const startAudio = React.useCallback((audio: HTMLAudioElement) => {
+    audio.playbackRate = playbackSpeed;
+    audio.play().catch(e => {
+      if (e?.name === 'AbortError') return;
+      console.error('Play failed', e);
+      if (audio === activeElement()) dispatch({ type: 'SET_PLAYING', payload: false });
+    });
+  }, [playbackSpeed, activeElement, dispatch]);
+
+  const togglePlay = React.useCallback(() => {
+    if (isPlaying) {
+      [audioRefA, audioRefB, mergedAudioRef].forEach(ref => ref.current?.pause());
+      dispatch({ type: 'SET_PLAYING', payload: false });
       return;
     }
 
-    if (isPlaying) {
-      if (activePlayerRef.current === 'Merged' && mergedAudioRef.current) {
-        mergedAudioRef.current.pause();
-      } else {
-        const activeAudio = activePlayerRef.current === 'A' ? audioRefA.current : audioRefB.current;
-        activeAudio?.pause();
-        const otherAudio = activePlayerRef.current === 'A' ? audioRefB.current : audioRefA.current;
-        otherAudio?.pause();
-      }
-      dispatch({ type: 'SET_PLAYING', payload: false });
-    } else {
-      if (activePlayerRef.current === 'Merged' && mergedAudioRef.current) {
-        mergedAudioRef.current.playbackRate = playbackSpeed;
-        mergedAudioRef.current.play().catch(console.error);
-      } else if (isMergedMode && mergedAudioRef.current) {
-        activePlayerRef.current = 'Merged';
-        mergedAudioRef.current.playbackRate = playbackSpeed;
-        mergedAudioRef.current.play().catch(console.error);
-      } else {
-        const activeAudio = activePlayerRef.current === 'A' ? audioRefA.current : audioRefB.current;
-        // Nothing loaded yet (a saved script just opened, background audio still being prepared).
-        if (activeAudio && !activeAudio.getAttribute('src')) {
-          handlersRef.current.playSentence?.(currentIdx);
-          return;
-        }
-        if (activeAudio) {
-          activeAudio.playbackRate = playbackSpeed;
-          activeAudio.play().catch(e => console.error("Play failed", e));
-        }
-      }
+    const audio = activeElement();
+    // Continue where it stopped, in whichever player was used.
+    if (audio && audio.getAttribute('src') && audio.currentTime > 0 && !audio.ended) {
+      startAudio(audio);
       dispatch({ type: 'SET_PLAYING', payload: true });
+      return;
     }
-  }, [isPlaying, playbackSpeed, totalSentences, getUrlForIndex, isMergedMode]);
+    const from = Math.max(0, currentSentenceIndexRef.current);
+    if (getUrlForIndex(from)) handlersRef.current.playSentence(from);
+    else handlersRef.current.handleNext();
+  }, [isPlaying, getUrlForIndex, activeElement, startAudio, dispatch]);
 
   const playSentence = React.useCallback((index: number) => {
     if (index < 0 || index >= totalSentences) return;
 
     const url = getUrlForIndex(index);
-    if (!url) return;
-
-    dispatch({ type: 'PLAY_SENTENCE', payload: { index } });
-
-    activePlayerRef.current = 'A';
-    const activeAudio = audioRefA.current;
-    const inactiveAudio = audioRefB.current;
-
-    if (isMergedMode && mergedAudioRef.current) {
-      const segment = audioTimeline.find(s => s.index === index);
-      if (segment) {
-        activePlayerRef.current = 'Merged';
-        audioRefA.current?.pause();
-        audioRefB.current?.pause();
-        mergedAudioRef.current.currentTime = segment.start;
-        mergedAudioRef.current.playbackRate = playbackSpeed;
-        mergedAudioRef.current.play().catch(console.error);
-      }
-    } else if (activeAudio && inactiveAudio) {
-      inactiveAudio.pause();
-      inactiveAudio.currentTime = 0;
-      activeAudio.src = url;
-      activeAudio.currentTime = 0;
-      activeAudio.playbackRate = playbackSpeed;
-      activeAudio.play().catch(e => console.error("Manual jump play failed", e));
-
-      const nextStep = getNextStep(index, totalSentences, generatedSets, repeatMode);
-      if (nextStep) preloadNextTrack(nextStep, 'B');
+    if (!url) {
+      setToast({ message: '이 문장은 음성이 없어요', type: 'error' });
+      return;
     }
 
+    const segment = isMergedMode ? audioTimeline.find(s => s.index === index) : undefined;
+    if (segment && mergedAudioRef.current) {
+      activePlayerRef.current = 'Merged';
+      audioRefA.current?.pause();
+      audioRefB.current?.pause();
+      mergedAudioRef.current.currentTime = segment.start;
+      startAudio(mergedAudioRef.current);
+    } else if (audioRefA.current && audioRefB.current) {
+      activePlayerRef.current = 'A';
+      mergedAudioRef.current?.pause();
+      audioRefB.current.pause();
+      audioRefA.current.src = url;
+      startAudio(audioRefA.current);
+      preloadNextTrack(getNextStep(index, totalSentences, generatedSets, repeatMode), 'B');
+    }
+
+    dispatch({ type: 'PLAY_SENTENCE', payload: { index } });
     currentSentenceIndexRef.current = index;
-  }, [totalSentences, getUrlForIndex, getNextStep, generatedSets, repeatMode, playbackSpeed, preloadNextTrack, isMergedMode, audioTimeline]);
+  }, [totalSentences, getUrlForIndex, getNextStep, generatedSets, repeatMode, startAudio, preloadNextTrack, isMergedMode, audioTimeline, dispatch]);
 
   const handleTrackEnded = React.useCallback((playerKey: 'A' | 'B') => {
     if (playerKey !== activePlayerRef.current) return;
@@ -351,7 +374,7 @@ export default function Home() {
     const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
     const nextStep = getNextStep(currIdx, total, generatedSetsRef.current, repeatModeRef.current);
 
-    if (!nextStep) {
+    if (!nextStep?.url) {
       dispatch({ type: 'SET_PLAYING', payload: false });
       return;
     }
@@ -361,15 +384,9 @@ export default function Home() {
     const nextAudio = nextPlayerKey === 'A' ? audioRefA.current : audioRefB.current;
 
     if (nextAudio) {
-      nextAudio.playbackRate = playbackSpeed;
-      const playPromise = nextAudio.play();
-      playPromise.catch(e => {
-        console.error(`[DualPlayback] Auto-play failed for ${nextPlayerKey}`, e);
-        if (nextStep.url) {
-          nextAudio.src = nextStep.url;
-          nextAudio.play();
-        }
-      });
+      // What was preloaded can be out of date (repeat switched off mid-line, a voice added later).
+      if (nextAudio.getAttribute('src') !== nextStep.url) nextAudio.src = nextStep.url;
+      startAudio(nextAudio);
     }
 
     currentSentenceIndexRef.current = nextStep.index;
@@ -377,32 +394,63 @@ export default function Home() {
 
     const nextNextStep = getNextStep(nextStep.index, total, generatedSetsRef.current, repeatModeRef.current);
     preloadNextTrack(nextNextStep, playerKey);
-  }, [getNextStep, playbackSpeed, preloadNextTrack]);
+  }, [getNextStep, startAudio, preloadNextTrack, dispatch]);
 
   // --- Navigation ---
   const handleNext = React.useCallback(() => {
-    const currIdx = currentSentenceIndex;
-    let nextIdx = currIdx + 1;
-    const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
-    if (nextIdx >= total) nextIdx = 0;
-    playSentence(nextIdx);
-  }, [currentSentenceIndex, playSentence]);
+    const next = getNextStep(currentSentenceIndex, totalSentences, generatedSetsRef.current, 'session');
+    if (next) playSentence(next.index);
+    else setToast({ message: '이 대본에는 음성이 없어요', type: 'error' });
+  }, [currentSentenceIndex, totalSentences, getNextStep, playSentence]);
 
   const handlePrev = React.useCallback(() => {
-    const activeAudio = activePlayerRef.current === 'A' ? audioRefA.current : audioRefB.current;
-    if (activeAudio && activeAudio.currentTime > 2) {
-      activeAudio.currentTime = 0;
+    const lineStart = activePlayerRef.current === 'Merged'
+      ? audioTimeline.find(s => s.index === currentSentenceIndex)?.start ?? 0
+      : 0;
+    const audio = activeElement();
+    if (audio && audio.currentTime - lineStart > 2) {
+      audio.currentTime = lineStart;
       return;
     }
-    const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
-    let prevIdx = currentSentenceIndex - 1;
-    if (prevIdx < 0) prevIdx = total - 1;
-    playSentence(prevIdx);
-  }, [currentSentenceIndex, playSentence]);
+    for (let step = 1; step <= totalSentences; step++) {
+      const index = (currentSentenceIndex - step + totalSentences * 2) % totalSentences;
+      if (getUrlForIndex(index)) {
+        playSentence(index);
+        return;
+      }
+    }
+  }, [currentSentenceIndex, totalSentences, audioTimeline, getUrlForIndex, playSentence, activeElement]);
 
   // --- Handlers Ref (for playSentence access in togglePlay) ---
-  const handlersRef = useRef({ playSentence });
-  useEffect(() => { handlersRef.current = { playSentence }; }, [playSentence]);
+  const handlersRef = useRef({ playSentence, handleNext });
+  useEffect(() => { handlersRef.current = { playSentence, handleNext }; }, [playSentence, handleNext]);
+
+  // --- Play/pause from outside the app (a call, another app's sound, an unplugged headset) ---
+  useEffect(() => {
+    const players: [HTMLAudioElement | null, 'A' | 'B' | 'Merged'][] = [
+      [audioRefA.current, 'A'], [audioRefB.current, 'B'], [mergedAudioRef.current, 'Merged'],
+    ];
+    const cleanups = players.flatMap(([audio, key]) => {
+      if (!audio) return [];
+      const onPlay = () => {
+        if (activePlayerRef.current !== key) return;
+        dispatch({ type: 'SET_PLAYING', payload: true });
+        // Both players and the merged track share one progress bar.
+        if (Number.isFinite(audio.duration)) dispatch({ type: 'SET_DURATION', payload: audio.duration });
+      };
+      // `ended` also pauses, but then the next line starts on its own.
+      const onPause = () => {
+        if (activePlayerRef.current === key && !audio.ended) dispatch({ type: 'SET_PLAYING', payload: false });
+      };
+      audio.addEventListener('play', onPlay);
+      audio.addEventListener('pause', onPause);
+      return [() => {
+        audio.removeEventListener('play', onPlay);
+        audio.removeEventListener('pause', onPause);
+      }];
+    });
+    return () => cleanups.forEach(fn => fn());
+  }, [dispatch]);
 
   // --- Study Modes ---
   const toggleRepeat = () => dispatch({ type: 'TOGGLE_REPEAT_MODE' });
@@ -486,20 +534,28 @@ export default function Home() {
     const mAudio = mergedAudioRef.current;
     if (!mAudio) return;
 
+    // Sentence repeat: back to the start of the line. True when it went back.
+    const loopLine = () => {
+      if (repeatModeRef.current !== 'sentence' || mAudio.paused) return false;
+      const line = audioTimeline.find(s => s.index === currentSentenceIndexRef.current);
+      if (!line || mAudio.currentTime < line.end - 0.03) return false;
+      mAudio.currentTime = line.start;
+      return true;
+    };
+    // timeupdate comes about 4 times a second, which let the next line be heard.
+    // While the screen is on, every frame is checked.
+    let frame = 0;
+    const watch = () => {
+      loopLine();
+      frame = mAudio.paused ? 0 : requestAnimationFrame(watch);
+    };
+    const handlePlay = () => { if (!frame) frame = requestAnimationFrame(watch); };
+
     const handleTimeUpdate = () => {
-      if (!isMergedMode) return;
+      if (!isMergedMode || activePlayerRef.current !== 'Merged') return;
       const t = mAudio.currentTime;
       dispatch({ type: 'SET_CURRENT_TIME', payload: t });
-
-      if (repeatModeRef.current === 'sentence') {
-        const currentIdx = currentSentenceIndexRef.current;
-        const currentSegment = audioTimeline.find(s => s.index === currentIdx);
-        if (currentSegment && t >= currentSegment.end - 0.05) {
-          mAudio.currentTime = currentSegment.start;
-          mAudio.play().catch(console.error);
-          return;
-        }
-      }
+      if (loopLine()) return;
 
       const segment = audioTimeline.find(s => t >= s.start && t < s.end);
       if (segment && segment.index !== currentSentenceIndexRef.current) {
@@ -507,6 +563,12 @@ export default function Home() {
           dispatch({ type: 'SET_CURRENT_INDEX', payload: segment.index });
           currentSentenceIndexRef.current = segment.index;
         }
+      }
+    };
+
+    const handleDuration = () => {
+      if (activePlayerRef.current === 'Merged' && Number.isFinite(mAudio.duration)) {
+        dispatch({ type: 'SET_DURATION', payload: mAudio.duration });
       }
     };
 
@@ -528,7 +590,13 @@ export default function Home() {
 
     mAudio.addEventListener('timeupdate', handleTimeUpdate);
     mAudio.addEventListener('ended', handleEnded);
+    mAudio.addEventListener('durationchange', handleDuration);
+    mAudio.addEventListener('play', handlePlay);
+    if (!mAudio.paused) handlePlay();
     return () => {
+      cancelAnimationFrame(frame);
+      mAudio.removeEventListener('durationchange', handleDuration);
+      mAudio.removeEventListener('play', handlePlay);
       mAudio.removeEventListener('timeupdate', handleTimeUpdate);
       mAudio.removeEventListener('ended', handleEnded);
     };
@@ -549,6 +617,7 @@ export default function Home() {
       setModelType(valid);
       if (valid !== storedModel) writeLocal('gemini_model_type', valid);
     }
+    setVoiceEngine(normalizeVoiceEngine(readLocal('roleplay_voice_engine')));
     loadHistory();
     registerOfflineShell();
     requestPersistentStorage();
@@ -565,46 +634,63 @@ export default function Home() {
   };
 
   // --- Generation ---
-  const generateAudioForSegments = async (segments: any[], audioMode: 'north' | 'south', updateMap: React.Dispatch<React.SetStateAction<AudioMap>>) => {
-    if (segments.length === 0) return;
-    setProgress('음성 만드는 중…');
+  /** Voices for `lines`, several requests side by side. Lines that got no voice at all stay without one. */
+  const generateVoices = async (lines: VoiceLine[], lang: 'Vietnamese' | 'English', isStale: () => boolean) => {
+    // Every speaker of the script, so a later request for a few lines picks the same voices.
+    const speakers: Record<string, { gender?: Gender }> = {};
+    for (const l of [...voiceLines(generatedSetsRef.current[0]?.script ?? []), ...lines]) speakers[l.speaker] = { gender: l.gender };
+    const updateMap = lang === 'Vietnamese' && vietnameseAccent === 'south' ? setAudioUrlsSouth : setAudioUrls;
 
-    try {
-      const res = await fetch('/api/generate-audio', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          segments,
-          speakers: segments[0]?.speakers,
-          language: languageRef.current,
-          accentMode: audioMode === 'south' ? 'south' : (languageRef.current === 'Vietnamese' ? 'all-standard' : accentMode)
-        })
-      });
+    const request = async (batch: VoiceLine[]) => {
+      try {
+        const data = await postJsonWithRetry<VoiceResponse>(
+          '/api/generate-audio',
+          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, apiKey },
+          { retries: 1, isCancelled: isStale },
+        );
+        if (isStale()) return;
+        const made = data.segments.filter(s => s.audioContent);
+        const urls: AudioMap = {};
+        for (const s of made) {
+          const bytes = Uint8Array.from(atob(s.audioContent), c => c.charCodeAt(0));
+          urls[s.idx] = URL.createObjectURL(new Blob([bytes], { type: s.mime }));
+        }
+        const settled = new Set(made.map(s => s.idx));
+        updateMap(prev => ({ ...prev, ...urls }));
+        setSpareLines(prev => [...prev.filter(i => !settled.has(i)), ...made.filter(s => s.spare).map(s => s.idx)]);
+      } catch (e) {
+        console.error('[Voice] request failed:', e);
+      }
+    };
 
-      if (!res.ok) throw new Error(`Batch TTS failed: ${res.statusText}`);
+    const batches: VoiceLine[][] = [];
+    for (let i = 0; i < lines.length; i += VOICE_BATCH) batches.push(lines.slice(i, i + VOICE_BATCH));
+    const worker = async () => {
+      while (batches.length > 0 && !isStale()) await request(batches.shift()!);
+    };
+    // The free service refuses when asked for too much at once.
+    await Promise.all(Array.from({ length: voiceEngine === 'free' ? 1 : 3 }, worker));
+  };
 
-      const data = await res.json();
-      const results = data.segments || [];
+  // Lines of the script on screen that have no voice.
+  const voicelessLines = voiceLines(generatedSets[0]?.script ?? []).filter(l => !getUrlForIndex(l.idx));
 
-      updateMap((prev) => {
-        const next = { ...prev };
-        results.forEach((r: any) => {
-          if (r.audioContent) {
-            const binary = atob(r.audioContent);
-            const array = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) array[i] = binary.charCodeAt(i);
-            const blob = new Blob([array], { type: 'audio/mpeg' });
-            next[r.idx] = URL.createObjectURL(blob);
-          }
-        });
-        return next;
-      });
-
-      setProgress('');
-    } catch (e) {
-      console.error(`Batch Audio Generation Error (${audioMode}):`, e);
-      setError('음성을 만들지 못했어요. 대본은 그대로 볼 수 있어요.');
+  const retryVoices = async () => {
+    if (isOffline()) {
+      setToast({ message: OFFLINE_MESSAGE, type: 'error' });
+      return;
     }
+    const set = generatedSets[0];
+    if (!set || voiceRetrying) return;
+    const wanted = new Set([...spareLines, ...voicelessLines.map(l => l.idx)]);
+    setVoiceRetrying(true);
+    openedSetsRef.current = null; // the new voices are worth saving
+    await generateVoices(
+      voiceLines(set.script).filter(l => wanted.has(l.idx)),
+      language,
+      () => generatedSetsRef.current[0]?.id !== set.id,
+    );
+    setVoiceRetrying(false);
   };
 
   // --- Word Analysis (stage 2) ---
@@ -721,6 +807,14 @@ export default function Home() {
       setToast({ message: OFFLINE_MESSAGE, type: 'error' });
       return;
     }
+    if (mode === 'analysis' && !input.trim()) {
+      setToast({ message: '분석할 문장을 적어 주세요', type: 'error' });
+      return;
+    }
+    if (input.length > INPUT_MAX) {
+      setToast({ message: `${INPUT_MAX.toLocaleString()}자까지 넣을 수 있어요 (지금 ${input.length.toLocaleString()}자)`, type: 'error' });
+      return;
+    }
     const lang = draftLanguage;
     setLanguage(lang);
     languageRef.current = lang;
@@ -739,20 +833,18 @@ export default function Home() {
 
     try {
       const newSets: GeneratedSet[] = [];
-      const allSegmentData: any[] = [];
       let globalSegIdx = 0;
 
       setProgress('대본 쓰는 중…');
 
       // Stage 1: lines + translation only, so the script can be shown and voiced right away.
-      const data = await postJsonWithRetry<{ script: ScriptItem[]; speakers: any }>(
+      const data = await postJsonWithRetry<{ script: ScriptItem[]; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
         '/api/generate-script',
         {
           input, language: lang,
           count: mode === 'analysis' ? 0 : turnCount,
           mode, apiKey,
           model: modelType,
-          accentMode
         },
         {
           onRetry: (info: RetryInfo) => setProgress(`다시 시도 중 (${FAIL_REASON_LABEL[info.reason]})…`),
@@ -761,9 +853,8 @@ export default function Home() {
       const { script, speakers } = data;
 
       const scriptWithIndices: ScriptItem[] = script.map((item: ScriptItem) => {
-        const idx = globalSegIdx++;
-        allSegmentData.push({ idx, text: item.text, speaker: item.speaker, speakers });
-        return { ...item, role: speakers?.[item.speaker]?.role, segmentIndex: idx, analysisStatus: 'pending' as const };
+        const who = speakers?.[item.speaker];
+        return { ...item, role: who?.role, gender: who?.gender, segmentIndex: globalSegIdx++, analysisStatus: 'pending' as const };
       });
 
       const setId = crypto.randomUUID();
@@ -783,15 +874,7 @@ export default function Home() {
 
       setProgress('음성 만드는 중…');
 
-      if (lang === 'Vietnamese') {
-        if (vietnameseAccent === 'south') {
-          await generateAudioForSegments(allSegmentData, 'south', setAudioUrlsSouth);
-        } else {
-          await generateAudioForSegments(allSegmentData, 'north', setAudioUrls);
-        }
-      } else {
-        await generateAudioForSegments(allSegmentData, 'north', setAudioUrls);
-      }
+      await generateVoices(voiceLines(scriptWithIndices), lang, () => activeSetIdRef.current !== setId);
 
       setAudioLoading(false);
       setProgress('');
@@ -799,6 +882,7 @@ export default function Home() {
       if (globalSegIdx > 0) dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
     } catch (error: any) {
       console.error(error);
+      isGeneratingRef.current = false;
       setError(userMessage(error));
     } finally {
       setLoading(false);
@@ -808,10 +892,10 @@ export default function Home() {
 
   // --- Auto-save & Auto-play ---
   useEffect(() => {
-    const hasAudio = Object.keys(audioUrls).length > 0 || Object.keys(audioUrlsSouth).length > 0;
-    if (!loading && !audioLoading && generatedSets.length > 0 && hasAudio) {
+    // Saved as soon as the lines exist, with or without voices, so nothing is lost if a later step fails.
+    if (generatedSets.length > 0 && generatedSets !== openedSetsRef.current) {
       const savingId = generatedSets[0].id;
-      const autoSave = async () => {
+      const readBlobs = () => {
         const saveMap = async (map: AudioMap) => {
           const blobMap: { [key: number]: Blob } = {};
           for (const [k, url] of Object.entries(map)) {
@@ -821,12 +905,16 @@ export default function Home() {
           return blobMap;
         };
 
-        const northMap = await saveMap(audioUrls);
-        const southMap = await saveMap(audioUrlsSouth);
-
+        return Promise.all([saveMap(audioUrls), saveMap(audioUrlsSouth)]);
+      };
+      // Read right away: the links are gone once another script is opened.
+      const blobs = readBlobs();
+      blobs.catch(() => {});
+      const autoSave = async () => {
+        const [northMap, southMap] = await blobs;
         const session: SavedSession = {
           id: savingId,
-          timestamp: new Date(),
+          timestamp: generatedSets[0].timestamp ?? new Date(),
           // From the script itself: the compose box may already hold the next topic.
           input: generatedSets[0].input || "Random",
           language,
@@ -836,6 +924,7 @@ export default function Home() {
           audioMapSouth: southMap,
           lastAccent: vietnameseAccent
         };
+        if (deletedIdsRef.current.has(savingId)) return;
         await saveSession(session);
         loadHistory();
       };
@@ -848,15 +937,20 @@ export default function Home() {
         }
       });
 
-      if (isGeneratingRef.current) {
-        playSentence(0);
+      if (isGeneratingRef.current && !loading && !audioLoading) {
         isGeneratingRef.current = false;
+        if (getUrlForIndex(0)) playSentence(0);
       }
     }
-  }, [loading, audioLoading, generatedSets]);
+  }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth]);
 
   // --- Session Management ---
   const loadSession = (session: SavedSession) => {
+    // The script being made would end up with this one's voices, and this one with its.
+    if (loading || voiceRetrying) {
+      setToast({ message: `${loading ? '대본' : '음성'}을 만드는 중이에요. 끝난 뒤에 열어 주세요.`, type: 'error' });
+      return;
+    }
     // A session saved while analysis was still arriving: nothing is fetching those lines any more,
     // so show them as "not received" with the retry button instead of a spinner.
     const sets = session.sets.map(set => ({
@@ -864,6 +958,8 @@ export default function Home() {
       script: set.script.map(l => (l.analysisStatus === 'pending' ? { ...l, analysisStatus: 'failed' as const } : l)),
     }));
     activeSetIdRef.current = sets[0]?.id ?? null;
+    openedSetsRef.current = sets;
+    isGeneratingRef.current = false;
     setAnalysisNote('');
     setError(null);
     setComposeOpen(false);
@@ -884,15 +980,10 @@ export default function Home() {
       };
       setAudioUrls(restoreMap(session.audioMap));
       if (session.audioMapSouth) setAudioUrlsSouth(restoreMap(session.audioMapSouth));
-
-      const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
-      dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
-      dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
-    } else {
-      dispatch({ type: 'SET_TOTAL_SENTENCES', payload: 0 });
-      dispatch({ type: 'SET_CURRENT_INDEX', payload: -1 });
-      setToast({ message: '이 대본에는 저장된 음성이 없어요', type: 'error' });
     }
+    const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
+    dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
+    dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
     setShowHistory(false);
   };
 
@@ -901,6 +992,8 @@ export default function Home() {
     setConfirmState({
       message: '이 대본을 삭제할까요?',
       onConfirm: async () => {
+        deletedIdsRef.current.add(id);
+        await saveChainRef.current;
         await deleteSession(id);
         loadHistory();
       },
@@ -912,6 +1005,9 @@ export default function Home() {
       message: '저장된 대본을 모두 삭제할까요? 되돌릴 수 없어요.',
       confirmText: '전체 삭제',
       onConfirm: async () => {
+        history.forEach(s => deletedIdsRef.current.add(s.id));
+        if (sessionId) deletedIdsRef.current.add(sessionId);
+        await saveChainRef.current;
         await clearSessions();
         setHistory([]);
       },
@@ -921,6 +1017,11 @@ export default function Home() {
   const handleModelChange = (model: string) => {
     setModelType(model);
     writeLocal('gemini_model_type', model);
+  };
+
+  const handleVoiceEngineChange = (engine: VoiceEngine) => {
+    setVoiceEngine(engine);
+    writeLocal('roleplay_voice_engine', engine);
   };
 
   const hasScript = generatedSets.length > 0;
@@ -967,6 +1068,23 @@ export default function Home() {
             </button>
           )}
           <button onClick={() => setError(null)} aria-label="오류 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {hasScript && !loading && !showCompose && !voiceNoticeClosed && (voicelessLines.length > 0 || spareLines.length > 0) && (
+        <div role="status" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="flex-1 min-w-0 font-medium leading-tight">
+            {voicelessLines.length > 0
+              ? `음성이 없는 문장이 ${voicelessLines.length}개 있어요.`
+              : '남녀 목소리를 만들지 못해 예비 목소리 하나로 읽어요.'}
+          </span>
+          <button onClick={retryVoices} disabled={voiceRetrying} className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-white dark:text-amber-100 font-bold transition-colors">
+            <RefreshCw size={12} className={voiceRetrying ? 'animate-spin' : ''} /> {voiceRetrying ? '만드는 중' : '다시 만들기'}
+          </button>
+          <button onClick={() => setVoiceNoticeClosed(true)} aria-label="음성 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors">
             <X size={14} />
           </button>
         </div>
@@ -1058,9 +1176,11 @@ export default function Home() {
         <AdvancedSettings
           apiKey={apiKey}
           modelType={modelType}
+          voiceEngine={voiceEngine}
           theme={theme}
           onApiKeyChange={handleApiKeyChange}
           onModelChange={handleModelChange}
+          onVoiceEngineChange={handleVoiceEngineChange}
           onThemeChange={setTheme}
           onClose={() => setShowAdvanced(false)}
         />

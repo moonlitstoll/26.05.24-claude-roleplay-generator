@@ -4,6 +4,8 @@ export interface ScriptItem {
   translation: string;
   // Who the speaker is in the scene ("손님"). Unset in sessions saved before 2026-11-30.
   role?: string;
+  // Decides the voice. Unset in sessions saved before 2026-12-01.
+  gender?: 'male' | 'female';
   word_analysis?: string | WordAnalysisObj[];
   segmentIndex?: number;
   // Word analysis arrives after the script. Unset = nothing outstanding (done, or an older saved session).

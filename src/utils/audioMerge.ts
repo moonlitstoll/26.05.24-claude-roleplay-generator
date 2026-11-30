@@ -5,17 +5,21 @@ export const mergeAudioToWav = async (blobs: Blob[]): Promise<{ blob: Blob, dura
     let currentOffset = 0;
 
     // 1. Decode all blobs to AudioBuffers
-    for (let i = 0; i < blobs.length; i++) {
-        const arrayBuffer = await blobs[i].arrayBuffer();
-        const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-        audioBuffers.push(audioBuffer);
+    try {
+        for (let i = 0; i < blobs.length; i++) {
+            const arrayBuffer = await blobs[i].arrayBuffer();
+            const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+            audioBuffers.push(audioBuffer);
 
-        timeline.push({
-            start: currentOffset,
-            end: currentOffset + audioBuffer.duration,
-            index: i
-        });
-        currentOffset += audioBuffer.duration;
+            timeline.push({
+                start: currentOffset,
+                end: currentOffset + audioBuffer.duration,
+                index: i
+            });
+            currentOffset += audioBuffer.duration;
+        }
+    } finally {
+        audioContext.close().catch(() => {});
     }
 
     // 2. Calculate Total Length

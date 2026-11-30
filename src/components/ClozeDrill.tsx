@@ -59,9 +59,13 @@ export default function ClozeDrill({ line, drill, showTranslation, allOpen, onJu
 
   if (!drill.ok) {
     return (
-      <div onClick={onJump} className="text-lg sm:text-xl leading-snug px-1 font-medium text-slate-400 dark:text-slate-500 cursor-pointer">
-        {line.text}
-        <span className="ml-2 text-[11px] font-medium text-slate-400 dark:text-slate-500">(풀이가 없어 가릴 수 없어요)</span>
+      <div>
+        <div onClick={onJump} className="text-lg sm:text-xl leading-snug px-1 font-medium text-slate-400 dark:text-slate-500 cursor-pointer">
+          {line.text}
+          <span className="ml-2 text-[11px] font-medium text-slate-400 dark:text-slate-500">(풀이가 없어 가릴 수 없어요)</span>
+        </div>
+        {/* Says why: still being written, or failed with a button to ask again. */}
+        {line.analysisStatus && explanation}
       </div>
     );
   }
