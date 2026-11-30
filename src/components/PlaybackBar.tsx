@@ -11,6 +11,7 @@ interface PlaybackBarProps {
   repeatMode: 'sentence' | 'session';
   showAnalysis: boolean;
   showBreakdown: boolean;
+  drillMode: boolean;
   showSpeedPopup: boolean;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -30,7 +31,7 @@ const ICON_LG = 'w-[min(5vw,20px)] h-[min(5vw,20px)]';
 const SPEEDS = Array.from({ length: 16 }, (_, i) => (0.5 + i * 0.1).toFixed(1));
 
 export default React.memo(function PlaybackBar({
-  isPlaying, currentTime, duration, playbackSpeed, repeatMode, showAnalysis, showBreakdown, showSpeedPopup,
+  isPlaying, currentTime, duration, playbackSpeed, repeatMode, showAnalysis, showBreakdown, drillMode, showSpeedPopup,
   onTogglePlay, onPrev, onNext, onSpeedChange, onRepeatModeToggle, onCycleAnalysis, onToggleSpeedPopup,
 }: PlaybackBarProps) {
   const sentenceRepeat = repeatMode === 'sentence';
@@ -82,7 +83,9 @@ export default React.memo(function PlaybackBar({
 
           <button
             onClick={onCycleAnalysis}
-            aria-label={!showAnalysis ? '번역과 풀이 보기' : showBreakdown ? '번역과 풀이 숨기기' : '단어 풀이 펼치기'}
+            aria-label={drillMode
+              ? (!showAnalysis ? '번역 보기' : showBreakdown ? '정답과 풀이 모두 가리기' : '정답과 풀이 모두 열기')
+              : (!showAnalysis ? '번역과 풀이 보기' : showBreakdown ? '번역과 풀이 숨기기' : '단어 풀이 펼치기')}
             className={`${SMALL_BTN} rounded-lg border transition-all ${!showAnalysis
               ? 'bg-white dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700'
               : showBreakdown

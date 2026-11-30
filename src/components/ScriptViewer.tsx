@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Play, RefreshCw } from 'lucide-react';
 import { GeneratedSet, ScriptItem } from '../types';
 import { glossPairs, normalizeAnalysis, slangNote } from '../utils/analysis';
-import { ClozeLevel } from '../utils/cloze';
+import { buildCloze, ChunkMark, ClozeLevel } from '../utils/cloze';
 import ClozeDrill from './ClozeDrill';
 import GlossText from './GlossText';
 
@@ -21,10 +21,6 @@ interface ScriptViewerProps {
   drillMode: boolean;
   drillLevel: ClozeLevel;
   drillRound: number;
-  wrongIndices: number[];
-  mistakeOnly: boolean;
-  onMarkAnswer: (idx: number, known: boolean) => void;
-  onExitMistakes: () => void;
 }
 
 // Keeps the visible pill small while giving a finger a 40px target, without making the card taller.
@@ -46,11 +42,22 @@ const onKeyActivate = (fn: () => void) => (e: React.KeyboardEvent) => {
   }
 };
 
+/** A chunk in the notes; words that were blanked keep the blank's colour. */
+function ChunkName({ word, mark }: { word: string; mark?: ChunkMark | null }) {
+  if (!mark) return <>{word}</>;
+  return (
+    <>
+      {mark.map((piece, i) => (
+        <span key={i} className={piece.hidden ? 'text-[#a84f29] dark:text-[#f6c5a8]' : undefined}>{piece.text}</span>
+      ))}
+    </>
+  );
+}
+
 interface ScriptLineProps {
   line: ScriptItem;
   idx: number;
   isActive: boolean;
-  isWrong: boolean;
   scrollRefs: ScriptViewerProps['scrollRefs'];
   onPlaySentence: (index: number) => void;
   showAnalysis: boolean;
@@ -60,13 +67,11 @@ interface ScriptLineProps {
   drillMode: boolean;
   drillLevel: ClozeLevel;
   drillRound: number;
-  reviewing: boolean;
-  onMarkAnswer: (idx: number, known: boolean) => void;
 }
 
 const ScriptLine = React.memo(function ScriptLine({
-  line, idx, isActive, isWrong, scrollRefs, onPlaySentence, showAnalysis, showBreakdown,
-  pendingNote, onRetryAnalysis, drillMode, drillLevel, drillRound, reviewing, onMarkAnswer,
+  line, idx, isActive, scrollRefs, onPlaySentence, showAnalysis, showBreakdown,
+  pendingNote, onRetryAnalysis, drillMode, drillLevel, drillRound,
 }: ScriptLineProps) {
   const play = () => onPlaySentence(idx);
 
@@ -75,6 +80,10 @@ const ScriptLine = React.memo(function ScriptLine({
     [line.word_analysis],
   );
   const hasBreakdown = analysis.some(item => item.pairs.length > 0);
+  const drill = useMemo(
+    () => (drillMode ? buildCloze(line, idx, drillRound, drillLevel) : null),
+    [drillMode, line, idx, drillRound, drillLevel],
+  );
 
   // The eye button sets the default for all cards; tapping a card flips just that card.
   const [flipped, setFlipped] = useState(false);
@@ -86,6 +95,75 @@ const ScriptLine = React.memo(function ScriptLine({
   const breakdownOpen = showBreakdown !== flipped;
   const toggleBreakdown = () => setFlipped(f => !f);
 
+  // In the drill the translation is already above the sentence when the eye is on.
+  const showTranslationBox = !drillMode || !showAnalysis;
+  // Shared by both views: under every sentence normally, and under an opened sentence in the drill.
+  const explanation = (
+    <div className="mt-0.5 pt-1 border-t border-slate-100 dark:border-slate-700">
+      {showTranslationBox && line.translation && (
+        <div onClick={play} className="rounded-xl px-2.5 py-1 border mb-1 bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-100 dark:border-indigo-900 cursor-pointer">
+          <p className="text-slate-700 dark:text-slate-300 text-[16px] leading-[1.5] whitespace-pre-line font-medium">
+            {line.translation.replace(/\\n/g, '\n')}
+          </p>
+        </div>
+      )}
+
+      {analysis.length === 0 && line.analysisStatus === 'pending' && (
+        <div className="flex items-center gap-2 px-1 py-1 text-slate-500 dark:text-slate-400">
+          <RefreshCw size={13} className="animate-spin shrink-0" />
+          <span className="text-[13px] font-bold">{pendingNote || '풀이 작성 중…'}</span>
+        </div>
+      )}
+
+      {analysis.length === 0 && line.analysisStatus === 'failed' && (
+        <div className="py-2 px-3 my-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 min-w-0">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span className="text-[13px] font-bold leading-tight">풀이를 받지 못했어요</span>
+          </div>
+          {onRetryAnalysis && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onRetryAnalysis(); }}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 dark:text-amber-100 dark:border dark:border-amber-600 transition-colors"
+            >
+              <RefreshCw size={13} /> 다시 받기
+            </button>
+          )}
+        </div>
+      )}
+
+      {analysis.length > 0 && (
+        <div
+          onClick={hasBreakdown ? toggleBreakdown : undefined}
+          onKeyDown={hasBreakdown ? onKeyActivate(toggleBreakdown) : undefined}
+          role={hasBreakdown ? 'button' : undefined}
+          tabIndex={hasBreakdown ? 0 : undefined}
+          aria-expanded={hasBreakdown ? breakdownOpen : undefined}
+          aria-label={hasBreakdown ? (breakdownOpen ? '단어 풀이 접기' : '단어 풀이 펼치기') : undefined}
+          className={`flow-root px-1 space-y-0.5 text-slate-800 dark:text-slate-200 text-[16px] leading-[1.5] ${hasBreakdown ? 'cursor-pointer' : ''}`}
+        >
+          {analysis.map((item, i) => (
+            <div key={i} className="font-medium">
+              <strong className="text-emerald-800 dark:text-emerald-300 font-semibold"><ChunkName word={item.word} mark={drill?.marks[i]} /></strong>
+              {item.meaning && <span> : {item.meaning}</span>}
+              {breakdownOpen && item.pairs.length > 0 && (
+                <span className="text-slate-600 dark:text-slate-300 font-normal">
+                  {' '}<GlossText pairs={item.pairs} />
+                </span>
+              )}
+              {item.slangText && <span> 〔⚡{item.slangText}〕</span>}
+              {hasBreakdown && i === analysis.length - 1 && (
+                <span aria-hidden="true" className="float-right mt-1 text-slate-300 dark:text-slate-600">
+                  {breakdownOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={el => { scrollRefs.current[`${idx}`] = el; }}
@@ -95,11 +173,6 @@ const ScriptLine = React.memo(function ScriptLine({
         : 'bg-white dark:bg-slate-800 border-slate-100 dark:border-slate-700'}`}
     >
       <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-        {isWrong && (
-          <span title="몰랐던 문장" className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400 border border-amber-300 dark:border-amber-700 text-[10px] font-black">
-            !
-          </span>
-        )}
         <button
           onClick={play}
           aria-label={`${idx + 1}번 문장 재생`}
@@ -116,16 +189,16 @@ const ScriptLine = React.memo(function ScriptLine({
         )}
       </div>
 
-      {drillMode ? (
+      {drill ? (
         <ClozeDrill
-          // A new key starts the line covered again: new level, new round, or entering review.
-          key={`cloze-${drillLevel}-${drillRound}-${reviewing ? 'review' : 'all'}`}
+          // A new key covers the line again when the level or the round changes.
+          key={`cloze-${drillLevel}-${drillRound}`}
           line={line}
-          idx={idx}
-          level={drillLevel}
-          round={drillRound}
-          onMark={onMarkAnswer}
+          drill={drill}
+          showTranslation={showAnalysis}
+          allOpen={showAnalysis && showBreakdown}
           onJump={play}
+          explanation={explanation}
         />
       ) : (
         <>
@@ -141,71 +214,7 @@ const ScriptLine = React.memo(function ScriptLine({
             {line.text}
           </div>
 
-          {showAnalysis && (
-            <div className="mt-0.5 pt-1 border-t border-slate-100 dark:border-slate-700">
-              {line.translation && (
-                <div onClick={play} className="rounded-xl px-2.5 py-1 border mb-1 bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-100 dark:border-indigo-900 cursor-pointer">
-                  <p className="text-slate-700 dark:text-slate-300 text-[16px] leading-[1.5] whitespace-pre-line font-medium">
-                    {line.translation.replace(/\\n/g, '\n')}
-                  </p>
-                </div>
-              )}
-
-              {analysis.length === 0 && line.analysisStatus === 'pending' && (
-                <div className="flex items-center gap-2 px-1 py-1 text-slate-500 dark:text-slate-400">
-                  <RefreshCw size={13} className="animate-spin shrink-0" />
-                  <span className="text-[13px] font-bold">{pendingNote || '풀이 작성 중…'}</span>
-                </div>
-              )}
-
-              {analysis.length === 0 && line.analysisStatus === 'failed' && (
-                <div className="py-2 px-3 my-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 min-w-0">
-                    <AlertTriangle size={15} className="shrink-0" />
-                    <span className="text-[13px] font-bold leading-tight">풀이를 받지 못했어요</span>
-                  </div>
-                  {onRetryAnalysis && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onRetryAnalysis(); }}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 dark:text-amber-100 dark:border dark:border-amber-600 transition-colors"
-                    >
-                      <RefreshCw size={13} /> 다시 받기
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {analysis.length > 0 && (
-                <div
-                  onClick={hasBreakdown ? toggleBreakdown : undefined}
-                  onKeyDown={hasBreakdown ? onKeyActivate(toggleBreakdown) : undefined}
-                  role={hasBreakdown ? 'button' : undefined}
-                  tabIndex={hasBreakdown ? 0 : undefined}
-                  aria-expanded={hasBreakdown ? breakdownOpen : undefined}
-                  aria-label={hasBreakdown ? (breakdownOpen ? '단어 풀이 접기' : '단어 풀이 펼치기') : undefined}
-                  className={`flow-root px-1 space-y-0.5 text-slate-800 dark:text-slate-200 text-[16px] leading-[1.5] ${hasBreakdown ? 'cursor-pointer' : ''}`}
-                >
-                  {analysis.map((item, i) => (
-                    <div key={i} className="font-medium">
-                      <strong className="text-emerald-800 dark:text-emerald-300 font-semibold">{item.word}</strong>
-                      {item.meaning && <span> : {item.meaning}</span>}
-                      {breakdownOpen && item.pairs.length > 0 && (
-                        <span className="text-slate-600 dark:text-slate-300 font-normal">
-                          {' '}<GlossText pairs={item.pairs} />
-                        </span>
-                      )}
-                      {item.slangText && <span> 〔⚡{item.slangText}〕</span>}
-                      {hasBreakdown && i === analysis.length - 1 && (
-                        <span aria-hidden="true" className="float-right mt-1 text-slate-300 dark:text-slate-600">
-                          {breakdownOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          {showAnalysis && explanation}
         </>
       )}
     </div>
@@ -214,37 +223,20 @@ const ScriptLine = React.memo(function ScriptLine({
 
 export default React.memo(function ScriptViewer({
   generatedSets, currentSentenceIndex, showAnalysis, showBreakdown, scrollRefs, onPlaySentence,
-  analysisNote, onRetryAnalysis, drillMode, drillLevel, drillRound, wrongIndices, mistakeOnly,
-  onMarkAnswer, onExitMistakes,
+  analysisNote, onRetryAnalysis, drillMode, drillLevel, drillRound,
 }: ScriptViewerProps) {
-  const wrongSet = useMemo(() => new Set(wrongIndices), [wrongIndices]);
-
   return (
     <div className="max-w-3xl mx-auto px-2 md:px-6 pt-2 pb-32">
-      {mistakeOnly && wrongIndices.length === 0 ? (
-        <div className="text-center py-20">
-          <div className="text-4xl mb-3">🎉</div>
-          <p className="text-slate-600 dark:text-slate-300 font-bold">이 대본의 오답을 다 맞혔어요!</p>
-          <button
-            onClick={onExitMistakes}
-            className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition-all shadow-md shadow-indigo-100 dark:shadow-black/40"
-          >
-            전체 대본으로 돌아가기
-          </button>
-        </div>
-      ) : generatedSets.map(set => (
+      {generatedSets.map(set => (
         <div key={set.id}>
           {set.script.map((line, i) => {
             const idx = line.segmentIndex ?? i;
-            // Line numbers are kept in review mode; only the rendering is filtered.
-            if (mistakeOnly && !wrongSet.has(idx)) return null;
             return (
               <ScriptLine
                 key={i}
                 line={line}
                 idx={idx}
                 isActive={currentSentenceIndex === idx}
-                isWrong={wrongSet.has(idx)}
                 scrollRefs={scrollRefs}
                 onPlaySentence={onPlaySentence}
                 showAnalysis={showAnalysis}
@@ -254,8 +246,6 @@ export default React.memo(function ScriptViewer({
                 drillMode={drillMode}
                 drillLevel={drillLevel}
                 drillRound={drillRound}
-                reviewing={mistakeOnly}
-                onMarkAnswer={onMarkAnswer}
               />
             );
           })}

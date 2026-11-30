@@ -7,7 +7,7 @@ interface KeyboardHandlers {
   handlePrev: () => void;
   handleNext: () => void;
   toggleRepeat: () => void;
-  setShowAnalysis: React.Dispatch<React.SetStateAction<boolean>>;
+  cycleAnalysis: () => void;
 }
 
 export function useKeyboardShortcuts(handlers: KeyboardHandlers) {
@@ -44,7 +44,7 @@ export function useKeyboardShortcuts(handlers: KeyboardHandlers) {
         handlersRef.current.toggleRepeat();
       } else if (key.toLowerCase() === 'b' || code === 'KeyB') {
         e.preventDefault();
-        handlersRef.current.setShowAnalysis((prev: boolean) => !prev);
+        handlersRef.current.cycleAnalysis();
       }
     };
 

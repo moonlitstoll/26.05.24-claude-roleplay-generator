@@ -2,18 +2,15 @@
 
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ChevronDown, EyeOff, Shuffle } from 'lucide-react';
+import { ChevronDown, EyeOff, Shuffle } from 'lucide-react';
 import { CLOZE_LEVELS, ClozeLevel } from '../utils/cloze';
 
 interface StudyToolbarProps {
   drillMode: boolean;
   drillLevel: ClozeLevel;
-  wrongCount: number;
-  mistakeOnly: boolean;
   onToggleDrill: () => void;
   onPickLevel: (level: ClozeLevel) => void;
   onNewRound: () => void;
-  onToggleMistakes: () => void;
 }
 
 const CHIP_BASE = 'shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-[min(0.9vw,4px)] px-[min(1.6vw,6px)] text-[min(3.1vw,13px)] font-bold transition-colors';
@@ -21,8 +18,7 @@ const CHIP_ICON = 'w-[min(3.4vw,14px)] h-[min(3.4vw,14px)] shrink-0';
 const POPOVER_WIDTH = 240;
 
 export default function StudyToolbar({
-  drillMode, drillLevel, wrongCount, mistakeOnly,
-  onToggleDrill, onPickLevel, onNewRound, onToggleMistakes,
+  drillMode, drillLevel, onToggleDrill, onPickLevel, onNewRound,
 }: StudyToolbarProps) {
   const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null);
   const levelLabel = CLOZE_LEVELS.find(([level]) => level === drillLevel)?.[1] ?? '초급';
@@ -59,19 +55,6 @@ export default function StudyToolbar({
             </button>
           )}
         </div>
-
-        {(wrongCount > 0 || mistakeOnly) && (
-          <button
-            onClick={onToggleMistakes}
-            aria-pressed={mistakeOnly}
-            className={`${CHIP_BASE} h-6 rounded-lg border ${mistakeOnly
-              ? 'bg-amber-500 border-amber-500 text-white hover:bg-amber-600 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 dark:text-amber-100 dark:border-amber-600'
-              : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'}`}
-          >
-            <AlertCircle className={CHIP_ICON} />
-            오답 {wrongCount}
-          </button>
-        )}
       </div>
 
       {/* Rendered on body: the chip row scrolls sideways and would clip a popover placed inside it. */}
@@ -103,7 +86,6 @@ export default function StudyToolbar({
               className="mt-2 w-full h-10 inline-flex items-center justify-center gap-1.5 rounded-lg border text-[13px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 transition-colors"
             >
               <Shuffle className="w-3.5 h-3.5" /> 새 문제
-              <span className="font-normal text-xs text-slate-400 dark:text-slate-500">· 오답 표시도 지움</span>
             </button>
           </div>
         </>,

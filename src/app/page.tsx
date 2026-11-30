@@ -16,7 +16,6 @@ import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useMediaSession } from '../hooks/useMediaSession';
 import { useTheme } from '../hooks/useTheme';
 import { useAppUpdate } from '../hooks/useAppUpdate';
-import { useLearningProgress } from '../hooks/useLearningProgress';
 
 import HeaderBar from '../components/HeaderBar';
 import AdvancedSettings from '../components/AdvancedSettings';
@@ -32,6 +31,9 @@ import ConfirmModal from '../components/ConfirmModal';
 // 3 lines per batch answers in about 7s; one big request took 20-55s).
 const ANALYSIS_CONCURRENCY = 4;
 const analysisBatchSize = (lineCount: number) => (lineCount <= 12 ? 3 : 4);
+
+// Word notes are open so that a sentence opened by tapping shows its full explanation.
+const DRILL_VIEW_START = { showAnalysis: false, showBreakdown: true };
 
 interface AnalysisResponse {
   items: { index: number; word_analysis: WordAnalysisObj[] }[];
@@ -92,23 +94,19 @@ export default function Home() {
   // The level and round are remembered; the modes themselves always start off.
   const [toolbarOpen, setToolbarOpen] = useState(false);
   const [drillMode, setDrillMode] = useState(false);
-  const [mistakeOnly, setMistakeOnly] = useState(false);
+  // The drill has its own eye state, so it never disturbs the normal view. It starts with the sentence only:
+  // starting fully open would give the answers away.
+  const [drillView, setDrillView] = useState(DRILL_VIEW_START);
   const [drillLevel, setDrillLevel] = useState<ClozeLevel>(() =>
     typeof window === 'undefined' ? 'easy' : normalizeClozeLevel(readLocal('roleplay_cloze_level'))
   );
   const [drillRound, setDrillRound] = useState(() =>
     typeof window === 'undefined' ? 0 : Number(readLocal('roleplay_cloze_round')) || 0
   );
-  const repeatBeforeMistakesRef = useRef<'sentence' | 'session'>('session');
-  const drillBeforeMistakesRef = useRef(false);
+  const viewAnalysis = drillMode ? drillView.showAnalysis : showAnalysis;
+  const viewBreakdown = drillMode ? drillView.showBreakdown : showBreakdown;
 
   const sessionId = generatedSets[0]?.id;
-  const scriptLineCount = React.useMemo(
-    () => generatedSets.reduce((sum, set) => sum + set.script.length, 0),
-    [generatedSets]
-  );
-  const { mark: markLine, wrongIndices, clearSession: clearProgress, clearAll: clearAllProgress } =
-    useLearningProgress(sessionId, scriptLineCount);
 
   // --- Audio Refs ---
   const audioRefA = useRef<HTMLAudioElement | null>(null);
@@ -253,7 +251,7 @@ export default function Home() {
   useEffect(() => {
     const t = setTimeout(() => scrollToActive(), 100);
     return () => clearTimeout(t);
-  }, [currentSentenceIndex, showAnalysis, scrollToActive, composeOpen, sessionId, mistakeOnly]);
+  }, [currentSentenceIndex, viewAnalysis, scrollToActive, composeOpen, sessionId]);
 
   // --- Playback Controls ---
   const togglePlay = React.useCallback(() => {
@@ -382,38 +380,13 @@ export default function Home() {
   }, [getNextStep, playbackSpeed, preloadNextTrack]);
 
   // --- Navigation ---
-  // Moves to a line. If nothing is playing it only moves the position, so review mode never starts audio by itself.
-  const goToLine = React.useCallback((index: number) => {
-    if (isPlaying) {
-      playSentence(index);
-      return;
-    }
-    const segment = isMergedMode ? audioTimeline.find(s => s.index === index) : undefined;
-    const url = getUrlForIndex(index);
-    if (segment && mergedAudioRef.current) {
-      activePlayerRef.current = 'Merged';
-      mergedAudioRef.current.currentTime = segment.start;
-    } else if (url && audioRefA.current) {
-      activePlayerRef.current = 'A';
-      audioRefA.current.src = url;
-      audioRefA.current.currentTime = 0;
-    }
-    currentSentenceIndexRef.current = index;
-    dispatch({ type: 'SET_CURRENT_INDEX', payload: index });
-  }, [isPlaying, playSentence, isMergedMode, audioTimeline, getUrlForIndex]);
-
   const handleNext = React.useCallback(() => {
     const currIdx = currentSentenceIndex;
-    if (mistakeOnly) {
-      if (wrongIndices.length === 0) return;
-      playSentence(wrongIndices.find(w => w > currIdx) ?? wrongIndices[0]);
-      return;
-    }
     let nextIdx = currIdx + 1;
     const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
     if (nextIdx >= total) nextIdx = 0;
     playSentence(nextIdx);
-  }, [currentSentenceIndex, playSentence, mistakeOnly, wrongIndices]);
+  }, [currentSentenceIndex, playSentence]);
 
   const handlePrev = React.useCallback(() => {
     const activeAudio = activePlayerRef.current === 'A' ? audioRefA.current : audioRefB.current;
@@ -421,74 +394,28 @@ export default function Home() {
       activeAudio.currentTime = 0;
       return;
     }
-    if (mistakeOnly) {
-      if (wrongIndices.length === 0) return;
-      const earlier = wrongIndices.filter(w => w < currentSentenceIndex);
-      playSentence(earlier.length ? earlier[earlier.length - 1] : wrongIndices[wrongIndices.length - 1]);
-      return;
-    }
     const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
     let prevIdx = currentSentenceIndex - 1;
     if (prevIdx < 0) prevIdx = total - 1;
     playSentence(prevIdx);
-  }, [currentSentenceIndex, playSentence, mistakeOnly, wrongIndices]);
+  }, [currentSentenceIndex, playSentence]);
 
   // --- Handlers Ref (for playSentence access in togglePlay) ---
   const handlersRef = useRef({ playSentence });
   useEffect(() => { handlersRef.current = { playSentence }; }, [playSentence]);
 
   // --- Study Modes ---
-  // Review keeps one sentence on repeat so playback cannot run on into lines that are hidden.
-  const toggleRepeat = () => {
-    if (mistakeOnly) {
-      setToast({ message: '오답 복습 중에는 한 문장 반복이 켜져 있어요', type: 'success' });
-      return;
-    }
-    dispatch({ type: 'TOGGLE_REPEAT_MODE' });
+  const toggleRepeat = () => dispatch({ type: 'TOGGLE_REPEAT_MODE' });
+
+  const toggleDrill = () => {
+    setDrillMode(on => !on);
+    setDrillView(DRILL_VIEW_START);
   };
-
-  const exitMistakes = React.useCallback(() => {
-    setMistakeOnly(false);
-    setDrillMode(drillBeforeMistakesRef.current);
-    dispatch({ type: 'SET_REPEAT_MODE', payload: repeatBeforeMistakesRef.current });
-  }, [dispatch]);
-
-  const toggleMistakes = () => {
-    if (mistakeOnly) {
-      exitMistakes();
-      return;
-    }
-    if (wrongIndices.length === 0) return;
-    repeatBeforeMistakesRef.current = repeatMode;
-    drillBeforeMistakesRef.current = drillMode;
-    dispatch({ type: 'SET_REPEAT_MODE', payload: 'sentence' });
-    // "알았음" only exists on the blanks, so review always shows them.
-    setDrillMode(true);
-    setMistakeOnly(true);
-    if (!wrongIndices.includes(currentSentenceIndex)) {
-      const nearest = currentSentenceIndex < 0
-        ? wrongIndices[0]
-        : wrongIndices.reduce((best, w) => (Math.abs(w - currentSentenceIndex) < Math.abs(best - currentSentenceIndex) ? w : best), wrongIndices[0]);
-      goToLine(nearest);
-    }
-  };
-
-  const markAnswer = (idx: number, known: boolean) => {
-    markLine(idx, known);
-    if (!known || !mistakeOnly) return;
-    // Worked out from the list without this line: it is about to leave, so it must not be the next stop.
-    const remaining = wrongIndices.filter(w => w !== idx);
-    if (remaining.length > 0) goToLine(remaining.find(w => w > idx) ?? remaining[0]);
-    else if (isPlaying) togglePlay();
-  };
-
-  // ScriptViewer is memoized, so it receives a handler that never changes identity.
-  const markAnswerRef = useRef(markAnswer);
-  useEffect(() => { markAnswerRef.current = markAnswer; });
-  const handleMarkAnswer = React.useCallback((idx: number, known: boolean) => markAnswerRef.current(idx, known), []);
 
   const pickDrillLevel = (level: ClozeLevel) => {
+    if (level === drillLevel) return;
     setDrillLevel(level);
+    setDrillView(DRILL_VIEW_START);
     writeLocal('roleplay_cloze_level', level);
   };
 
@@ -496,25 +423,27 @@ export default function Home() {
     const next = drillRound + 1;
     setDrillRound(next);
     writeLocal('roleplay_cloze_round', String(next));
-    clearProgress(sessionId);
-    if (mistakeOnly) exitMistakes();
+    setDrillView(DRILL_VIEW_START);
   };
 
-  // Hidden: translation and notes off. Folded: translation and word meanings. Open: word notes too.
+  // Normal view: translation and meanings, then word notes too, then hidden.
+  // Drill: sentence only, then the translation as a hint, then every answer and note.
   const cycleAnalysis = () => {
-    if (!showAnalysis) {
-      setShowAnalysis(true);
-      setShowBreakdown(false);
-    } else if (!showBreakdown) {
-      setShowBreakdown(true);
+    const next = !viewAnalysis
+      ? { showAnalysis: true, showBreakdown: false }
+      : !viewBreakdown
+        ? { showAnalysis: true, showBreakdown: true }
+        : { showAnalysis: false, showBreakdown: true };
+    if (drillMode) {
+      setDrillView(next);
     } else {
-      setShowAnalysis(false);
-      setShowBreakdown(false);
+      setShowAnalysis(next.showAnalysis);
+      setShowBreakdown(next.showBreakdown);
     }
   };
 
   // --- Keyboard Shortcuts ---
-  useKeyboardShortcuts({ togglePlay, handlePrev, handleNext, toggleRepeat, setShowAnalysis });
+  useKeyboardShortcuts({ togglePlay, handlePrev, handleNext, toggleRepeat, cycleAnalysis });
 
   // --- Media Session ---
   useMediaSession(
@@ -795,7 +724,6 @@ export default function Home() {
     const lang = draftLanguage;
     setLanguage(lang);
     languageRef.current = lang;
-    if (mistakeOnly) exitMistakes();
     setComposeOpen(false);
     setLoading(true);
     setAudioLoading(true);
@@ -935,7 +863,6 @@ export default function Home() {
       ...set,
       script: set.script.map(l => (l.analysisStatus === 'pending' ? { ...l, analysisStatus: 'failed' as const } : l)),
     }));
-    if (mistakeOnly) exitMistakes();
     activeSetIdRef.current = sets[0]?.id ?? null;
     setAnalysisNote('');
     setError(null);
@@ -975,7 +902,6 @@ export default function Home() {
       message: '이 대본을 삭제할까요?',
       onConfirm: async () => {
         await deleteSession(id);
-        clearProgress(id);
         loadHistory();
       },
     });
@@ -987,7 +913,6 @@ export default function Home() {
       confirmText: '전체 삭제',
       onConfirm: async () => {
         await clearSessions();
-        clearAllProgress();
         setHistory([]);
       },
     });
@@ -1015,7 +940,7 @@ export default function Home() {
         backgroundReady={isMergedMode && !!mergedAudioUrl}
         toolbarAvailable={hasScript && !showCompose}
         toolbarOpen={toolbarOpen}
-        toolbarModesOn={drillMode || mistakeOnly}
+        toolbarModesOn={drillMode}
         onHome={() => setComposeOpen(true)}
         onShowHistory={() => setShowHistory(true)}
         onOpenSettings={() => setShowAdvanced(true)}
@@ -1051,12 +976,9 @@ export default function Home() {
         <StudyToolbar
           drillMode={drillMode}
           drillLevel={drillLevel}
-          wrongCount={wrongIndices.length}
-          mistakeOnly={mistakeOnly}
-          onToggleDrill={() => setDrillMode(on => !on)}
+          onToggleDrill={toggleDrill}
           onPickLevel={pickDrillLevel}
           onNewRound={startNewRound}
-          onToggleMistakes={toggleMistakes}
         />
       )}
 
@@ -1081,8 +1003,8 @@ export default function Home() {
           <ScriptViewer
             generatedSets={generatedSets}
             currentSentenceIndex={currentSentenceIndex}
-            showAnalysis={showAnalysis}
-            showBreakdown={showBreakdown}
+            showAnalysis={viewAnalysis}
+            showBreakdown={viewBreakdown}
             scrollRefs={scrollRefs}
             onPlaySentence={playSentence}
             analysisNote={analysisNote}
@@ -1090,10 +1012,6 @@ export default function Home() {
             drillMode={drillMode}
             drillLevel={drillLevel}
             drillRound={drillRound}
-            wrongIndices={wrongIndices}
-            mistakeOnly={mistakeOnly}
-            onMarkAnswer={handleMarkAnswer}
-            onExitMistakes={exitMistakes}
           />
         ) : (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">
@@ -1122,8 +1040,9 @@ export default function Home() {
           duration={duration}
           playbackSpeed={playbackSpeed}
           repeatMode={repeatMode}
-          showAnalysis={showAnalysis}
-          showBreakdown={showBreakdown}
+          showAnalysis={viewAnalysis}
+          showBreakdown={viewBreakdown}
+          drillMode={drillMode}
           showSpeedPopup={showSpeedPopup}
           onTogglePlay={togglePlay}
           onPrev={handlePrev}
