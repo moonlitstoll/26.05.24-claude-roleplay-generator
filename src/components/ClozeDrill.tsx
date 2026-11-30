@@ -15,19 +15,39 @@ interface ClozeDrillProps {
   onJump: () => void;
 }
 
-// One box per chunk with a separate underline per word. The real word sits underneath in transparent
-// text so the blank is as wide as the answer; select-none keeps it from being revealed by dragging.
+// Spans rather than <button>: a button cannot break across lines, so a long chunk became a centred box.
+function InlineButton({ label, className, onPress, children }: { label: string; className: string; onPress: () => void; children: React.ReactNode }) {
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      onClick={(e) => { e.stopPropagation(); onPress(); }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        onPress();
+      }}
+      className={`rounded px-1 cursor-pointer transition-colors [box-decoration-break:clone] [-webkit-box-decoration-break:clone] ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+// A separate underline per word. The real word sits underneath in transparent text so the blank is as wide
+// as the answer; select-none keeps it from being revealed by dragging.
 function BlankChunk({ text, label, onReveal }: { text: string; label: string; onReveal: () => void }) {
   return (
-    <button
-      onClick={(e) => { e.stopPropagation(); onReveal(); }}
-      aria-label={label}
-      className="align-baseline mx-0.5 px-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors inline-flex flex-wrap gap-x-1.5 max-w-full"
-    >
+    <InlineButton label={label} onPress={onReveal} className="bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50">
       {text.split(/\s+/).filter(Boolean).map((word, i) => (
-        <span key={i} className="border-b-2 border-amber-400 text-transparent select-none">{word}</span>
+        <React.Fragment key={i}>
+          {i > 0 && ' '}
+          <span className="border-b-2 border-amber-400 text-transparent select-none">{word}</span>
+        </React.Fragment>
       ))}
-    </button>
+    </InlineButton>
   );
 }
 
@@ -77,14 +97,14 @@ export default function ClozeDrill({ line, idx, level, round, onMark, onJump }: 
           if (part.type === 'text') return <span key={i}>{part.value}</span>;
           if (revealed.has(i)) {
             return (
-              <button
+              <InlineButton
                 key={i}
-                onClick={(e) => { e.stopPropagation(); if (drill.wholeSentence) hideAll(); else hide(i); }}
-                aria-label="다시 가리기"
-                className="align-baseline text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded px-1 transition-colors"
+                label="다시 가리기"
+                onPress={() => { if (drill.wholeSentence) hideAll(); else hide(i); }}
+                className="text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
               >
                 {part.answer}
-              </button>
+              </InlineButton>
             );
           }
           return (
@@ -104,7 +124,7 @@ export default function ClozeDrill({ line, idx, level, round, onMark, onJump }: 
             <div key={i} className="text-[13px] leading-snug text-slate-600 dark:text-slate-300">
               <span className="font-semibold text-emerald-700 dark:text-emerald-300">{part.answer}</span>
               {part.meaning && <span> : {part.meaning}</span>}
-              {part.grammar && <span className="block"><GlossText text={part.grammar} /></span>}
+              {part.gloss.length > 0 && <span> <GlossText pairs={part.gloss} /></span>}
             </div>
           ))}
         </div>

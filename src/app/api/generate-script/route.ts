@@ -24,7 +24,7 @@ const RequestSchema = z.object({
 });
 
 interface DialogueResult {
-  speakers: Record<string, { gender?: 'male' | 'female' } | null>;
+  speakers: Record<string, { gender?: 'male' | 'female'; role?: string } | null>;
   script: { speaker: string; text: string; translation: string }[];
 }
 

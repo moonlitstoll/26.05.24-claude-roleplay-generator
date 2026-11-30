@@ -2,6 +2,8 @@ export interface ScriptItem {
   speaker: string;
   text: string;
   translation: string;
+  // Who the speaker is in the scene ("손님"). Unset in sessions saved before 2026-11-30.
+  role?: string;
   word_analysis?: string | WordAnalysisObj[];
   segmentIndex?: number;
   // Word analysis arrives after the script. Unset = nothing outstanding (done, or an older saved session).
@@ -12,6 +14,8 @@ export interface WordAnalysisObj {
   word: string;
   meaning: string;
   grammar: string;
+  // "expression: real meaning"; absent in sessions saved before 2026-11-30.
+  slang?: string;
 }
 
 export interface GeneratedSet {

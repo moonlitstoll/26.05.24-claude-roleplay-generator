@@ -698,6 +698,7 @@ export default function Home() {
       speaker: l.speaker,
       text: l.text,
       translation: l.translation,
+      role: l.role?.slice(0, 40),
     }));
 
     const requestBatch = async (batch: number[]): Promise<number[]> => {
@@ -834,7 +835,7 @@ export default function Home() {
       const scriptWithIndices: ScriptItem[] = script.map((item: ScriptItem) => {
         const idx = globalSegIdx++;
         allSegmentData.push({ idx, text: item.text, speaker: item.speaker, speakers });
-        return { ...item, segmentIndex: idx, analysisStatus: 'pending' as const };
+        return { ...item, role: speakers?.[item.speaker]?.role, segmentIndex: idx, analysisStatus: 'pending' as const };
       });
 
       const setId = crypto.randomUUID();

@@ -1,24 +1,29 @@
 'use client';
 
 import React from 'react';
-import { glossLines, splitGlossLine } from '../utils/analysis';
+import { GlossPair } from '../utils/analysis';
 
 const WORD = 'text-sky-700 dark:text-sky-300';
 const MARK = 'text-slate-400 dark:text-slate-500';
 
-/** Word notes: the foreign word in sky blue, separators dimmed. Size and base colour come from the parent. */
-export default function GlossText({ text }: { text: string }) {
+/** "(word: meaning + word: meaning)", the foreign word in sky blue, marks dimmed. Size and base colour come from the parent. */
+export default function GlossText({ pairs }: { pairs: GlossPair[] }) {
   return (
     <>
-      {glossLines(text).map((line, i) => (
-        <span key={i} className="block">
-          {splitGlossLine(line).map((part, j) => {
-            if (part.type === 'word') return <span key={j} className={WORD}>{part.text}</span>;
-            if (part.type === 'mark') return <span key={j} className={MARK}>{part.text}</span>;
-            return <React.Fragment key={j}>{part.text}</React.Fragment>;
-          })}
-        </span>
+      <span className={MARK}>(</span>
+      {pairs.map((pair, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <span className={MARK}> + </span>}
+          {pair.word && (
+            <>
+              <span className={WORD}>{pair.word}</span>
+              <span className={MARK}>: </span>
+            </>
+          )}
+          {pair.meaning}
+        </React.Fragment>
       ))}
+      <span className={MARK}>)</span>
     </>
   );
 }

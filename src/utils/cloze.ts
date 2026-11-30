@@ -1,5 +1,5 @@
 import { ScriptItem } from '../types';
-import { normalizeAnalysis } from './analysis';
+import { GlossPair, glossPairs, normalizeAnalysis } from './analysis';
 
 export type ClozeLevel = 'easy' | 'mid' | 'hard' | 'recall';
 
@@ -16,7 +16,7 @@ export function normalizeClozeLevel(value: unknown): ClozeLevel {
 
 export type ClozePart =
   | { type: 'text'; value: string }
-  | { type: 'blank'; answer: string; meaning: string; grammar: string };
+  | { type: 'blank'; answer: string; meaning: string; gloss: GlossPair[] };
 
 export interface ClozeResult {
   ok: boolean;
@@ -47,7 +47,7 @@ function pickK(n: number, k: number, rand: () => number) {
 
 type Piece =
   | { type: 'text'; value: string }
-  | { type: 'chunk'; answer: string; meaning: string; grammar: string };
+  | { type: 'chunk'; answer: string; meaning: string; gloss: GlossPair[] };
 
 /**
  * Finds each analysed chunk in the sentence, in order, so punctuation and any words the analysis
@@ -65,7 +65,7 @@ function locateChunks(line: ScriptItem): Piece[] {
     const at = search.indexOf(needle, pos);
     if (at < 0) continue;
     if (at > pos) pieces.push({ type: 'text', value: text.slice(pos, at) });
-    pieces.push({ type: 'chunk', answer: text.slice(at, at + needle.length), meaning: item.meaning, grammar: item.grammar });
+    pieces.push({ type: 'chunk', answer: text.slice(at, at + needle.length), meaning: item.meaning, gloss: glossPairs(item) });
     pos = at + needle.length;
   }
   if (pos < text.length) pieces.push({ type: 'text', value: text.slice(pos) });
@@ -77,7 +77,8 @@ const LEVEL_SEED: Record<ClozeLevel, number> = { easy: 1, mid: 2, hard: 3, recal
 export function buildCloze(line: ScriptItem, idx: number, round: number, level: ClozeLevel): ClozeResult {
   const recall = level === 'recall';
   const pieces = locateChunks(line);
-  const chunkCount = pieces.filter(p => p.type === 'chunk').length;
+  const chunks = pieces.flatMap(p => (p.type === 'chunk' ? [p] : []));
+  const chunkCount = chunks.length;
   if (chunkCount === 0) return { ok: false, parts: [], wholeSentence: false, recall };
 
   const rand = mulberry32((idx + 1) * 100003 + round * 131 + LEVEL_SEED[level]);
@@ -94,7 +95,12 @@ export function buildCloze(line: ScriptItem, idx: number, round: number, level: 
       const min = Math.min(Math.max(2, Math.ceil(chunkCount * 0.5)), max);
       count = min + Math.floor(rand() * (max - min + 1));
     }
-    hidden = pickK(chunkCount, count, rand);
+    // "À", "Dạ" or "like" alone makes a poor question, so one-word chunks are hidden only if nothing else is left.
+    const isLong = (i: number) => /\s/.test(chunks[i].answer.trim());
+    const order = [...Array(chunkCount).keys()];
+    const long = order.filter(isLong);
+    const pool = long.length > 0 ? long : order;
+    hidden = new Set([...pickK(pool.length, Math.min(count, Math.max(1, pool.length - 1)), rand)].map(i => pool[i]));
   }
 
   let chunkIndex = -1;
@@ -102,7 +108,7 @@ export function buildCloze(line: ScriptItem, idx: number, round: number, level: 
     if (piece.type === 'text') return piece;
     chunkIndex += 1;
     return hidden.has(chunkIndex)
-      ? { type: 'blank', answer: piece.answer, meaning: piece.meaning, grammar: piece.grammar }
+      ? { type: 'blank', answer: piece.answer, meaning: piece.meaning, gloss: piece.gloss }
       : { type: 'text', value: piece.answer };
   });
 

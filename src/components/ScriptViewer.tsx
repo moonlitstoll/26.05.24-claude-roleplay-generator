@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Play, RefreshCw } from 'lucide-react';
 import { GeneratedSet, ScriptItem } from '../types';
-import { normalizeAnalysis } from '../utils/analysis';
+import { glossPairs, normalizeAnalysis, slangNote } from '../utils/analysis';
 import { ClozeLevel } from '../utils/cloze';
 import ClozeDrill from './ClozeDrill';
 import GlossText from './GlossText';
@@ -70,8 +70,11 @@ const ScriptLine = React.memo(function ScriptLine({
 }: ScriptLineProps) {
   const play = () => onPlaySentence(idx);
 
-  const analysis = useMemo(() => normalizeAnalysis(line.word_analysis), [line.word_analysis]);
-  const hasBreakdown = analysis.some(item => item.grammar?.trim());
+  const analysis = useMemo(
+    () => normalizeAnalysis(line.word_analysis).map(item => ({ ...item, pairs: glossPairs(item), slangText: slangNote(item) })),
+    [line.word_analysis],
+  );
+  const hasBreakdown = analysis.some(item => item.pairs.length > 0);
 
   // The eye button sets the default for all cards; tapping a card flips just that card.
   const [flipped, setFlipped] = useState(false);
@@ -180,20 +183,21 @@ const ScriptLine = React.memo(function ScriptLine({
                   tabIndex={hasBreakdown ? 0 : undefined}
                   aria-expanded={hasBreakdown ? breakdownOpen : undefined}
                   aria-label={hasBreakdown ? (breakdownOpen ? '단어 풀이 접기' : '단어 풀이 펼치기') : undefined}
-                  className={`px-1 space-y-0.5 text-slate-800 dark:text-slate-200 text-[16px] leading-[1.5] ${hasBreakdown ? 'cursor-pointer' : ''}`}
+                  className={`flow-root px-1 space-y-0.5 text-slate-800 dark:text-slate-200 text-[16px] leading-[1.5] ${hasBreakdown ? 'cursor-pointer' : ''}`}
                 >
                   {analysis.map((item, i) => (
                     <div key={i} className="font-medium">
                       <strong className="text-emerald-800 dark:text-emerald-300 font-semibold">{item.word}</strong>
                       {item.meaning && <span> : {item.meaning}</span>}
+                      {breakdownOpen && item.pairs.length > 0 && (
+                        <span className="text-slate-600 dark:text-slate-300 font-normal">
+                          {' '}<GlossText pairs={item.pairs} />
+                        </span>
+                      )}
+                      {item.slangText && <span> 〔⚡{item.slangText}〕</span>}
                       {hasBreakdown && i === analysis.length - 1 && (
                         <span aria-hidden="true" className="float-right mt-1 text-slate-300 dark:text-slate-600">
                           {breakdownOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        </span>
-                      )}
-                      {breakdownOpen && item.grammar && (
-                        <span className="block text-slate-600 dark:text-slate-300 font-normal">
-                          <GlossText text={item.grammar} />
                         </span>
                       )}
                     </div>

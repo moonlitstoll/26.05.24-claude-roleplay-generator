@@ -26,6 +26,7 @@ const RequestSchema = z.object({
     speaker: z.string().max(10),
     text: z.string().max(2000),
     translation: z.string().max(2000).default(''),
+    role: z.string().max(40).optional(),
   })).min(1).max(MAX_LINES),
   // Line numbers to analyze in this request.
   targets: z.array(z.number().int().min(0)).min(1).max(MAX_TARGETS),
@@ -33,7 +34,7 @@ const RequestSchema = z.object({
 
 interface AnalysisItem {
   index: number;
-  word_analysis: { word: string; meaning: string; grammar: string }[];
+  word_analysis: { word: string; meaning: string; grammar: string; slang?: string }[];
 }
 
 /**

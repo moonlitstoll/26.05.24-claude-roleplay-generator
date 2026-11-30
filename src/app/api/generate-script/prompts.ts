@@ -6,15 +6,18 @@ const SPEAKERS_SCHEMA = {
     A: {
       type: SchemaType.OBJECT,
       properties: {
-        gender: { type: SchemaType.STRING, enum: ["male", "female"], description: "Gender of speaker A" }
+        gender: { type: SchemaType.STRING, enum: ["male", "female"], description: "Gender of speaker A" },
+        role: { type: SchemaType.STRING, description: "Who speaker A is in this scene, one or two Korean words (e.g. 손님, 집주인, 엄마)" }
       },
-      required: ["gender"]
+      required: ["gender", "role"]
     },
     B: {
       type: SchemaType.OBJECT,
       properties: {
-        gender: { type: SchemaType.STRING, enum: ["male", "female"], description: "Gender of speaker B" }
+        gender: { type: SchemaType.STRING, enum: ["male", "female"], description: "Gender of speaker B" },
+        role: { type: SchemaType.STRING, description: "Who speaker B is in this scene, one or two Korean words (e.g. 직원, 세입자, 딸)" }
       },
+      required: ["gender", "role"],
       nullable: true
     }
   },
@@ -27,11 +30,12 @@ const WORD_ANALYSIS_SCHEMA = {
   items: {
     type: SchemaType.OBJECT,
     properties: {
-      word: { type: SchemaType.STRING, description: "The meaningful chunk or phrase being analyzed" },
-      meaning: { type: SchemaType.STRING, description: "Korean meaning IN FORMAT: [Grammatical Role] Meaning (e.g. [동사구] 가져다주다)" },
-      grammar: { type: SchemaType.STRING, description: "STRICTLY KOREAN ONLY - Deep Scan Analysis (syllable meanings/imagery) in Korean" }
+      word: { type: SchemaType.STRING, description: "The chunk exactly as written in the sentence, without trailing punctuation" },
+      meaning: { type: SchemaType.STRING, description: "Natural Korean for the whole chunk as said in this scene. No grammatical role, no brackets" },
+      grammar: { type: SchemaType.STRING, description: "One line: 'word: Korean meaning + word: Korean meaning', one meaning per word, no parentheses. Empty for a one-word chunk" },
+      slang: { type: SchemaType.STRING, description: "'expression: real meaning in Korean' only for slang or idioms, otherwise empty" }
     },
-    required: ["word", "meaning", "grammar"]
+    required: ["word", "meaning", "grammar", "slang"]
   }
 };
 
@@ -131,6 +135,8 @@ export interface AnalysisLine {
   speaker: string;
   text: string;
   translation: string;
+  // Who the speaker is in the scene ("손님"); empty for scripts saved before 2026-11-30.
+  role?: string;
 }
 
 // Stage 1 prompt: write (or segment) the lines and translate them.
@@ -140,7 +146,10 @@ export function buildDialoguePrompt(promptInput: string, language: string, baseI
 
     **[출력 규칙]**
     - 원문(\`text\`): 대상 언어(${language})로만 작성한다.
-    - 번역(\`translation\`): 큰따옴표 없이 한국어로만 작성한다.
+    - 번역(\`translation\`): 큰따옴표 없이 한국어로만 작성한다. 직역하지 말고 그 장면에서 실제로 하는 말로 옮기되, 음식 이름·숫자 같은 내용 낱말은 빼지 않는다.
+    - 사람 이름은 한글 발음으로 적고(Hoàng: 호앙), 원문에 없는 직함을 지어내지 않는다.
+    - 대사 안에서 서로를 A, B라고 부르지 않는다. 이름이나 호칭을 쓴다.
+    - 화자의 배역(\`role\`)은 이 장면에서 누구인지 한국어 한두 단어로 적는다(손님, 식당 직원, 집주인, 엄마, 동료).
 
     **[사용자 입력 상황]**
     상황: "${promptInput}"
@@ -150,68 +159,84 @@ export function buildDialoguePrompt(promptInput: string, language: string, baseI
   `;
 }
 
-// Hanja readings ("돈 전") were dropped: the model invented them even when told not to (71 in 48 lines,
-// measured 2026-11-18). Marking Korean sound-alikes with ♪ was tried too; about half were wrong.
+// Same notation as the user's script app: a chunk with its spoken meaning, then "word: meaning + word: meaning".
+// Part-of-speech tags and imagery notes were removed on purpose (user decision 2026-11-30).
+// Hanja readings and Korean sound-alike marks stay out: both were tested on 2026-11-18 and about half were wrong.
 const ANALYSIS_RULES = `
-    너는 베트남어와 영어를 분석하는 **'초정밀 언어 공학자'** (회화 강화형)이다. 다음의 지침을 최우선 순위로 준수하며, 예외 없이 강제 적용하라.
+    너는 베트남어와 영어 회화를 한국인 학습자에게 풀어 주는 전문가다. 목표는 학습자가 **덩어리를 통째로 말할 수 있게** 하는 것이다.
+    아래 규칙을 예외 없이 지킨다.
 
-    **[📋 시스템 미션]**
-    당신은 베트남어와 영어를 분석하여 사용자의 회화 감각을 극대화하는 **'초정밀 언어 공학자'**입니다. 단순히 문법을 설명하는 것을 넘어, 문장의 논리적 설계 구조와 단어가 가진 '이미지'를 뇌에 이식하는 것을 목표로 합니다.
+    **[출력 필드]**
+    - \`word\`: 원어 청크. 원문에 나온 글자 그대로, 끝의 쉼표·마침표·물음표는 뺀다.
+    - \`meaning\`: 청크 전체의 뜻. **이 장면에서 실제로 하는 자연스러운 한국어 말**로 쓴다. 직역을 이어 붙이지 않는다. **그 청크에 있는 말만** 옮긴다: 접속말(but, mà, hay là)도 뜻에 넣고, 옆 청크의 말은 넣지 않는다.
+    - \`grammar\`: 청크 안 단어 풀이 한 줄. \`단어: 뜻 + 단어: 뜻\`
+    - \`slang\`: 슬랭·관용구가 있을 때만 \`표현: 실제뜻\`. 없으면 빈 문자열.
 
-    **[📏 분석 8대 원칙]**
-    1. **전수 및 순차 분석**: 문장 내 모든 단어와 청크를 등장 순서대로 빠짐없이 분석한다. (부호 제외)
-    2. **독립적 재설명**: 중복 단어라도 매번 처음부터 끝까지 상세히 풀이한다. (생략 절대 불가)
-    3. **의미 덩어리(Chunk) 분석**: 의미가 연결되는 단어군을 하나의 청크 항목으로 묶어 최우선 분석한다.
-    4. **역할 명시**: 청크 해설의 의미 필드(meaning)에는 반드시 문법적 역할을 [주어], [동사], [목적어], [원인 접속사], [양보 접속사] 등 약어 없이 풀어서 병기한다. (예: [동사구] 가져다주다)
-    5. **언어 통제 (최상위 절대 원칙)**: 원문(text)을 제외한 **모든 해설은 반드시 한국어로만 작성**하며, 번역문(translation)에서 큰따옴표는 절대 생략한다. 영단어를 섞어서 설명하는 행위를 엄격히 금지한다.
-    6. **[Deep Scan] 베트남어 특화 (한자 문자와 한자 뜻음 출력 절대 불가)**:
-       - **단어별 단일 행(One Line) 분석**: 모든 단어(복합어 포함) 설명은 반드시 한 줄에 끝내십시오. 다음절 단어나 복합어는 청크로 묶되, 설명 뒷부분에서 음절별 뜻을 쉬운 한국어로 쪼개어 적으십시오. (예: làm việc / 일하다 / làm (하다) + việc (일)).
-       - **한자 뜻음 금지**: 한자 문자(限, 薄 등)와 한자 뜻음 풀이(돈 전, 사람 인, 거느릴 령 같은 '뜻 + 음' 표기)를 절대 쓰지 마십시오. 낱말의 어원을 지어내지 마십시오.
-       - **모르면 쪼개지 않기**: 음절별 뜻이 확실하지 않으면 쪼개지 말고 낱말의 뜻과 이미지만 적으십시오.
-    7. **[Deep Scan] 영어 특화**: 개별 단어의 문맥적 뜻과 더불어, 해당 단어가 머릿속에 그리는 **핵심 이미지를 모바일 가독성을 위해 본질만 짧게** 설명한다. (대괄호 없이 슬래시 구분자 \`/ \` 사용)
+    **[청크 나누기]**
+    청크는 학습자가 **한 번에 따라 말하고, 그 조각만 들어도 뜻이 통하는 덩어리**다. 청크를 순서대로 이으면 문장 전체가 되어야 하고, 한 단어도 빠뜨리지 않는다.
+    1. 자르면 안 되는 곳: 동사와 그 목적어·보어 사이, 조동사·시제말·부정어와 동사 사이, 전치사와 그 대상 사이, 명사와 꾸밈말 사이, 수·분류사와 명사 사이, 짝으로 쓰는 표현의 중간(có ai đâu), 문장 끝의 말끝 표현(nhé, ạ, nữa, không, đi, right, though) 앞.
+    2. 자르는 곳: 문장과 문장 사이(반드시), 접속·조건·이유·때를 나타내는 말 앞(nhưng, vì, nếu, khi, mà, với lại, but, because, when, if), 절과 절 사이, 부르는 말·대답 뒤(Anh ơi / Dạ vâng / Well), 긴 부사구·전치사구 앞.
+    3. 크기: 대략 3~8단어(베트남어 3~10음절). 9단어 이하의 절 하나는 통째로 한 청크여도 된다. 10단어(베트남어 12음절)를 넘으면 한 번에 말하기 어려우니 쉬는 자리(là·nên·mà·của 앞뒤, 긴 전치사구 앞, to부정사 앞)에서 **반드시** 나눈다.
+    4. 부르는 말과 짧은 대답이 아니면 한 단어짜리 청크를 만들지 않는다. 문장 중간의 군말(like, um, you know, à)은 따로 떼지 말고 앞뒤 말과 한 청크로 둔다. 구두점만으로 된 청크는 금지한다.
+    - 나쁜 예: \`chị đợi\` / \`em chút nhé\` (동사와 목적어가 갈림)  좋은 예: \`chị đợi em chút nhé\`
+    - 나쁜 예: \`cho em xin\` / \`cái tạp dề\` / \`nữa\`  좋은 예: \`cho em xin cái tạp dề nữa\`
+    - 나쁜 예: \`I wanted to show\` / \`my parents the house\`  좋은 예: \`I wanted to show my parents the house\`
+    - 나쁜 예: \`Bên kho báo là có trục trặc nhỏ trong khâu đóng gói nên bị chậm một chút\` (너무 김)  좋은 예: \`Bên kho báo là\` / \`có trục trặc nhỏ trong khâu đóng gói\` / \`nên bị chậm một chút\`
 
-    **[📱 출력 포맷 가이드]**
-    - 번역(\`translation\`): 큰따옴표 없이 한국어로만 작성한다.
-    - 의미(\`meaning\`): **[문법 역할] 청크 전체 의미** (예: [원인 접속사] ~하기 때문에)
-    - 해설(\`grammar\`): **단어 / 뜻 / 어원 및 이미지 상세 해설** (대괄호 \`[]\` 금지, 슬래시 \` / \`로 구분, 개행 문자 \\n으로 연결)
+    **[단어 풀이(grammar)]**
+    A. 청크 안의 모든 단어를 원문 순서대로 빠짐없이 푼다. 문법 단어(đang, của, thì, là, the, to)도 매번 푼다. 앞에 나온 단어도 다시 푼다.
+    B. **뜻은 하나만.** 이 문장에서 쓰인 뜻 하나만 쓰고, 쉼표로 여러 뜻을 늘어놓지 않는다. (나쁜 예: \`chị: 언니, 누나\`  좋은 예: \`chị: 손님\`)
+    C. **괄호를 쓰지 않는다.** 꼭 필요한 보충만 가운뎃점 뒤에 짧게 쓴다. (나쁜 예: \`cái: 개(사물)\`  좋은 예: \`lá: 장·잎 세는 말\`, \`ơi: ~아·부르는 말\`)
+    D. 본뜻으로는 이 문장의 뜻이 짐작되지 않을 때만 \`지금 뜻←본뜻\`으로 쓴다. 화살표는 한 단어에 한 번, \`grammar\`에서만. (예: \`Chết: 젠장←죽다\`, \`chơi: 운행하다←놀다\`) 활용이나 말투 차이에는 쓰지 않는다.
+    E. 인칭 대명사는 이 장면에서 누구인지 짧게만 쓴다(나, 저, 손님, 직원, 언니, 너). 대본에 적힌 배역(A(손님), B(직원))을 보고 정한다: 자기를 가리키면 나·저, 상대를 가리키면 상대의 배역이나 너. 관계를 설명하지 않는다.
+    F. 두 음절 이상이 한 낱말이거나 붙어 다니며 한 뜻을 이루는 짝말이면 쪼개지 않고 한 단어로 푼다(tía tô: 깻잎, gọi món: 주문하다, khi nào: ~할 때, không nổi: 못 ~하다, need to: ~해야 한다, there is: ~이 있다).
+    G. 뜻 없이 넣는 군말은 \`like: 음·군말\`, \`uh: 어·군말\`처럼 쓴다. 아라비아 숫자는 그 언어로 읽는 소리와 뜻을 쓴다(302: ba không hai·삼백이). 줄인 말은 줄인 그대로 쓴다(I'm: 나는 ~이다).
+    H. 사람 이름·지명·가게 이름은 한글 발음만 쓴다(Hải Phòng: 하이퐁).
+    I. 낱말 하나로 된 청크는 풀이가 청크 뜻과 같으므로 빈 문자열로 둔다.
 
-    **중요 Rules (절대 준수):**
-    1. **헤더 삭제**: '청크 제목 [역할]: 의미' 와 같은 첫 줄(중복 정보)을 절대 쓰지 말고, 즉시 첫 번째 분석 텍스트부터 시작한다.
-    2. **가독성(형식)**: 한 줄에 하나씩 분석 항목을 배치하되, 대괄호 \`[]\`를 사용하지 마라. 하나의 청크 분석은 반드시 \` / \`로 구분된 한 줄(One Line)에 모두 담기게 작성하라.
-    3. **언어 라벨링 절대 금지**: \`(越南语)\`, \`(English)\`, \`(베트남어)\` 등 어떤 언어의 종류를 설명하는 괄호나 텍스트를 절대 쓰지 마라.
+    **[슬랭(slang)]**
+    직역하면 뜻이 안 통하는 슬랭·밈·관용구·완곡한 욕설을 **확실히 알 때만** 쓴다. 표현은 원어, 뜻은 짧게 한 번. (예: \`bó tay: 두 손 두 발 다 들다\`) 평범한 표현에는 쓰지 않고, 모르면 지어내지 않는다.
 
-    **[⚠️ 강제 이행 명령]**
-    2. **필수적 딥스캔(Deep Scan)**: '가독성'은 헤더 삭제와 **내용의 극한 간결화**를 의미한다. 장황한 설명은 금지하며, 음절별 뜻과 핵심 이미지를 **대괄호 없이 한 줄(One Line) 안에 \`/ \`로 구분하여** 짧고 강렬하게 담아라.
-    3. **한국어 전용 (Zero English & Zero Hanja)**: 당신의 사용자는 한국인 학습자이다. 원문을 제외한 모든 텍스트에서 영단어와 한자 문자(漢字)를 영원히 제거하라. 또한 \`(越南语)\`, \`(English)\` 등 언어 표시 라벨을 붙이는 행위를 즉각 중단하라.
-    4. **금지된 예시 (NEVER DO THIS)**:
-       - \`Dạ / 네 / polite acknowledgement\` (X) -> 영문 제거 대상
-       - \`Dạ / 네 / (越南语) 공손한 대답\` (X) -> 언어 라벨링 \`(越南语)\` 제거 대상
-       - \`한 / 하나 / one\` (X) -> 영문 제거 대상
-       - \`quá trình / 과정 / 過(지날 과) + 程(길 정)\` (X) -> 한자 문자 제거 대상
-       - \`quá trình / 과정 / (quá (지날 과) + trình (길 정))\` (X) -> 한자 뜻음 제거 대상. 바른 표기: \`quá trình / 과정 / 일이 진행되는 흐름\`
-       - \`및 / 그리고 / and\` (X) -> 영문 제거 대상
-    5. **무조건적 전수 분석**: 문장이 아무리 짧거나 단순하더라도 위 7대 원칙에 따라 분석해야 하며, 분석을 생략하는 문장이 있어서는 절대 안 된다.
-    6. **가독성 극대화**: 모든 \`grammar\` 필드는 불필요한 서술 없이 곧바로 \`단어 / 뜻 / 딥스캔 해설\` 형식의 리스트로 시작한다. (대괄호 절대 금지)
+    **[절대 금지]**
+    - 품사·문법 역할 표시: \`[동사구]\`, \`[주어]\`, \`(명사)\`, '조동사', '감탄사' 같은 말
+    - 이미지·어원·느낌 설명 문장, 슬래시(/) 구분
+    - 한자, 한자 뜻음(돈 전, 사람 인), ♪ 표시, 영어로 된 풀이, \`(베트남어)\` 같은 언어 표시
 
-    **[🇺🇸 영어 정밀 분석 참조 예시 1]**
-    원본: Because the global economic situation is constantly changing, our company must develop flexible strategies to secure a competitive advantage.
-    - translation: 세계 경제 상황이 끊임없이 변하고 있기 때문에, 우리 회사는 유연한 전략을 개발해야 합니다.
-    - word_analysis: [
-      { "word": "Because the global economic situation", "meaning": "[원인 및 주어부] 세계 경제 상황이 ~하기 때문에", "grammar": "Because / ~때문에 / 근거를 예고하는 표지판 \\n global economic situation / 세계 경제 상황 / 지구 전체의 돈의 흐름" },
-      { "word": "is constantly changing", "meaning": "[동사구] 끊임없이 변하고 있다", "grammar": "constantly / 끊임없이 / 멈추지 않는 연속성 \\n changing / 변하는 / 탈바꿈하는 역동적 이미지" },
-      { "word": "our company must develop", "meaning": "[주어 및 동사구] 우리 회사는 개발해야 한다", "grammar": "our company / 우리 회사 / 우리가 일하는 집단 \\n must develop / 반드시 개발해야 한다 / 알맹이를 키워내는 과정" },
-      { "word": "flexible strategies", "meaning": "[목적어구] 유연한 전략들을", "grammar": "flexible / 유연한 / 고무줄처럼 휘어지는 유연함 \\n strategies / 전략들 / 승리를 위한 치밀한 계획" }
+    **[베트남어 예시]**
+    원문: Anh ơi, cho em xin thêm tỏi với lại mấy lá tía tô nữa nhé.
+    번역: 저기요, 마늘 좀 더 주시고 깻잎도 몇 장 더 주세요.
+    word_analysis: [
+      { "word": "Anh ơi", "meaning": "저기요", "grammar": "Anh: 오빠 + ơi: ~아·부르는 말", "slang": "" },
+      { "word": "cho em xin thêm tỏi", "meaning": "마늘 좀 더 주세요", "grammar": "cho: 주다 + em: 저 + xin: 청하다 + thêm: 더 + tỏi: 마늘", "slang": "" },
+      { "word": "với lại mấy lá tía tô nữa nhé", "meaning": "그리고 깻잎도 몇 장 더요", "grammar": "với lại: 그리고 + mấy: 몇 + lá: 장·잎 세는 말 + tía tô: 깻잎 + nữa: 더 + nhé: ~요·부드러운 부탁", "slang": "" }
+    ]
+    원문: Dạ vâng, chị đợi em chút nhé.
+    번역: 네, 잠시만 기다려 주세요.
+    word_analysis: [
+      { "word": "Dạ vâng", "meaning": "네", "grammar": "", "slang": "" },
+      { "word": "chị đợi em chút nhé", "meaning": "잠시만 기다려 주세요", "grammar": "chị: 손님 + đợi: 기다리다 + em: 저 + chút: 잠깐 + nhé: ~요·부드러운 부탁", "slang": "" }
     ]
 
-    **[🇻🇳 베트남어 정밀 분석 참조 예시 1]**
-    원본: Hiện tại nhân viên lãnh đạo đang nộp tiền cọc.
-    - translation: 현재 지도부 직원이 보증금을 내고 있습니다.
-    - word_analysis: [
-      { "word": "Hiện tại", "meaning": "[시간 부사] 현재", "grammar": "Hiện tại / 현재 / 지금 이 시점" },
-      { "word": "nhân viên", "meaning": "[주어] 직원", "grammar": "nhân viên / 직원 / nhân (사람) + viên (구성원)" },
-      { "word": "lãnh đạo", "meaning": "[수식어] 지도하는", "grammar": "lãnh đạo / 지도자 / lãnh (거느리다) + đạo (이끌다)" },
-      { "word": "đang nộp", "meaning": "[동사구] 내고 있는 중이다", "grammar": "đang / ~하는 중이다 / 진행형 조동사 \\n nộp / 내다, 제출하다 / 안으로 들여보내는 이미지" },
-      { "word": "tiền cọc", "meaning": "[목적어구] 보증금을", "grammar": "tiền cọc / 보증금 / tiền (돈) + cọc (보증)" }
+    원문: Máy này còn chạy không? Cho anh hai phần nha.
+    번역: 이 기계 아직 작동해? 나 2인분 줘.
+    word_analysis: [
+      { "word": "Máy này còn chạy không", "meaning": "이 기계 아직 작동해?", "grammar": "Máy: 기계 + này: 이 + còn: 아직 + chạy: 작동하다←달리다 + không: ~해?·묻는 말", "slang": "" },
+      { "word": "Cho anh hai phần nha", "meaning": "나 2인분 줘", "grammar": "Cho: 주다 + anh: 나 + hai: 둘 + phần: 인분←부분 + nha: ~줘·부드러운 부탁", "slang": "" }
+    ]
+
+    **[영어 예시]**
+    원문: It was, like, the best trip ever, but I'm, um, totally broke now.
+    번역: 진짜 최고의 여행이었는데, 나 지금 완전 빈털터리야.
+    word_analysis: [
+      { "word": "It was, like, the best trip ever", "meaning": "진짜 최고의 여행이었어", "grammar": "It: 그것 + was: ~이었다 + like: 음·군말 + the: 그 + best: 최고의 + trip: 여행 + ever: 이제껏", "slang": "" },
+      { "word": "but I'm, um, totally broke now", "meaning": "근데 나 지금 완전 빈털터리야", "grammar": "but: 근데 + I'm: 나는 ~이다 + um: 음·군말 + totally: 완전히 + broke: 빈털터리인 + now: 지금", "slang": "" }
+    ]
+    원문: Well, I was gonna call you, but my phone died on the way home.
+    번역: 음, 전화하려고 했는데 집에 오는 길에 휴대폰이 꺼졌어.
+    word_analysis: [
+      { "word": "Well", "meaning": "음", "grammar": "", "slang": "" },
+      { "word": "I was gonna call you", "meaning": "너한테 전화하려고 했어", "grammar": "I: 나 + was gonna: ~하려고 했다 + call: 전화하다 + you: 너", "slang": "" },
+      { "word": "but my phone died on the way home", "meaning": "근데 집에 오는 길에 휴대폰이 꺼졌어", "grammar": "but: 근데 + my: 내 + phone: 휴대폰 + died: 꺼졌다←죽었다 + on the way: 가는 길에 + home: 집으로", "slang": "" }
     ]
 `;
 
@@ -219,12 +244,13 @@ const ANALYSIS_RULES = `
 // so tone, pronouns and who-says-what stay consistent across batches.
 export function buildAnalysisPrompt(language: string, lines: AnalysisLine[], targets: number[]): string {
   const targetSet = new Set(targets);
+  const label = (l: AnalysisLine) => (l.role ? `${l.speaker}(${l.role})` : l.speaker);
   const context = lines
-    .map(l => `    [${l.index}] ${l.speaker}: ${l.text}`)
+    .map(l => `    [${l.index}] ${label(l)}: ${l.text}`)
     .join('\n');
   const targetBlock = lines
     .filter(l => targetSet.has(l.index))
-    .map(l => `    [${l.index}] ${l.speaker}: ${l.text}\n        번역: ${l.translation}`)
+    .map(l => `    [${l.index}] ${label(l)}: ${l.text}\n        번역: ${l.translation}`)
     .join('\n');
 
   return `${ANALYSIS_RULES}
