@@ -17,6 +17,7 @@ import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useMediaSession } from '../hooks/useMediaSession';
 import { useTheme } from '../hooks/useTheme';
 import { useAppUpdate } from '../hooks/useAppUpdate';
+import { useBackLayer } from '../hooks/useBackLayer';
 
 import HeaderBar from '../components/HeaderBar';
 import AdvancedSettings from '../components/AdvancedSettings';
@@ -107,6 +108,7 @@ export default function Home() {
   const [confirmState, setConfirmState] = useState<{ message: string; confirmText?: string; onConfirm: () => void } | null>(null);
   const { theme, setTheme } = useTheme();
   const updateAvailable = useAppUpdate();
+  const [updateNoticeClosed, setUpdateNoticeClosed] = useState(false);
 
   // --- Study Mode State ---
   // The level and round are remembered; the modes themselves always start off.
@@ -1026,6 +1028,9 @@ export default function Home() {
 
   const hasScript = generatedSets.length > 0;
   const showCompose = composeOpen || (!hasScript && !loading);
+  // Back on the script goes to the home screen first; Back there leaves the app.
+  useBackLayer(!showCompose, () => setComposeOpen(true));
+  useBackLayer(showSpeedPopup, () => setShowSpeedPopup(false));
   const headerTitle = loading
     ? progress || '만드는 중…'
     : hasScript ? sessionTitle(generatedSets[0].input) : 'RealTalk';
@@ -1048,12 +1053,15 @@ export default function Home() {
         onToggleToolbar={() => setToolbarOpen(open => !open)}
       />
 
-      {updateAvailable && (
+      {updateAvailable && !updateNoticeClosed && (
         <div className="flex-none flex items-center gap-2 px-3 py-1.5 bg-indigo-600 text-white text-xs sm:text-sm">
           <RotateCcw size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">새 버전이 나왔어요. 새로고침하면 최신 기능이 적용됩니다.</span>
           <button onClick={() => window.location.reload()} className="shrink-0 px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-bold hover:bg-indigo-50 transition-colors">
             새로고침
+          </button>
+          <button onClick={() => setUpdateNoticeClosed(true)} aria-label="새 버전 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-indigo-500 transition-colors">
+            <X size={14} />
           </button>
         </div>
       )}

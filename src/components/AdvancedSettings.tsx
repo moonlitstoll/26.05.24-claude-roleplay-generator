@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Settings, X } from 'lucide-react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { MODELS } from '../constants/models';
 import { VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VoiceEngine } from '../constants/voices';
 import { ThemePref, THEME_OPTIONS } from '../utils/theme';
@@ -26,6 +27,7 @@ const HINT = 'text-[11px] text-slate-500 dark:text-slate-400';
 export default function AdvancedSettings({
   apiKey, modelType, voiceEngine, theme, onApiKeyChange, onModelChange, onVoiceEngineChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
+  useBackLayer(true, onClose);
   const [offlineReady, setOfflineReady] = useState(false);
   useEffect(() => {
     let active = true;

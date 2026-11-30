@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, EyeOff, Shuffle } from 'lucide-react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { CLOZE_LEVELS, ClozeLevel } from '../utils/cloze';
 
 interface StudyToolbarProps {
@@ -21,6 +22,7 @@ export default function StudyToolbar({
   drillMode, drillLevel, onToggleDrill, onPickLevel, onNewRound,
 }: StudyToolbarProps) {
   const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null);
+  useBackLayer(anchor !== null, () => setAnchor(null));
   const levelLabel = CLOZE_LEVELS.find(([level]) => level === drillLevel)?.[1] ?? '초급';
 
   const openLevels = (e: React.MouseEvent<HTMLButtonElement>) => {

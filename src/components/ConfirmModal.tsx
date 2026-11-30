@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { AlertTriangle } from 'lucide-react';
 
 interface ConfirmModalProps {
@@ -11,6 +12,7 @@ interface ConfirmModalProps {
 }
 
 export default function ConfirmModal({ message, confirmText = '삭제', onConfirm, onCancel }: ConfirmModalProps) {
+  useBackLayer(true, onCancel);
   return (
     <div className="fixed inset-0 z-[200] bg-slate-900/50 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onCancel}>
       <div role="alertdialog" aria-modal="true" aria-label={message} className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" onClick={e => e.stopPropagation()}>
