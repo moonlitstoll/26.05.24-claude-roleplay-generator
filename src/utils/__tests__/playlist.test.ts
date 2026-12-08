@@ -57,12 +57,14 @@ describe('repeat mode', () => {
 });
 
 describe('stored settings', () => {
-  it('line gap: 0.5s unless a known value is stored', () => {
-    expect(normalizeLineGap(null)).toBe(0.5);
-    expect(normalizeLineGap('')).toBe(0.5);
+  it('line gap: 0.2s unless a known value is stored', () => {
+    expect(normalizeLineGap(null)).toBe(0.2);
+    expect(normalizeLineGap('')).toBe(0.2);
     expect(normalizeLineGap('0')).toBe(0);
+    expect(normalizeLineGap('0.2')).toBe(0.2);
+    expect(normalizeLineGap('0.5')).toBe(0.5);
     expect(normalizeLineGap('1')).toBe(1);
-    expect(normalizeLineGap('3')).toBe(0.5);
+    expect(normalizeLineGap('3')).toBe(0.2);
   });
   it('speed: kept within 0.5-2.0', () => {
     expect(normalizeSpeed('1.3')).toBe(1.3);

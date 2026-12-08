@@ -20,10 +20,11 @@ export const REPEAT_MODE_NOTICE: Record<RepeatMode, string> = {
 };
 
 /** Silence between two lines, in seconds: room to repeat the line aloud. */
-export const LINE_GAPS = [0, 0.5, 1] as const;
+export const LINE_GAPS = [0, 0.2, 0.5, 1] as const;
 export type LineGap = (typeof LINE_GAPS)[number];
-export const DEFAULT_LINE_GAP: LineGap = 0.5;
-export const LINE_GAP_LABEL: Record<LineGap, string> = { 0: '없음', 0.5: '0.5초', 1: '1초' };
+// 0.2s by default (2026-12-08 user's choice: 0.5s felt slow).
+export const DEFAULT_LINE_GAP: LineGap = 0.2;
+export const LINE_GAP_LABEL: Record<LineGap, string> = { 0: '없음', 0.2: '0.2초', 0.5: '0.5초', 1: '1초' };
 
 export const normalizeLineGap = (value: string | null | undefined): LineGap => {
   const n = Number(value);

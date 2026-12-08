@@ -137,6 +137,10 @@ export default function Home() {
   const [history, setHistory] = useState<SavedSession[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  // Copying a line failed (a check on the card says when it worked).
+  const handleCopyFail = React.useCallback(() => {
+    setToast({ message: '복사하지 못했어요. 문장을 길게 눌러 골라 복사해 주세요.', type: 'error' });
+  }, []);
   const [confirmState, setConfirmState] = useState<{ message: string; confirmText?: string; onConfirm: () => void } | null>(null);
   const { theme, setTheme } = useTheme();
   const updateAvailable = useAppUpdate();
@@ -1471,6 +1475,7 @@ export default function Home() {
             drillMode={drillMode}
             drillLevel={drillLevel}
             drillRound={drillRound}
+            onCopyFail={handleCopyFail}
           />
         ) : (
           <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-500 dark:text-slate-400">

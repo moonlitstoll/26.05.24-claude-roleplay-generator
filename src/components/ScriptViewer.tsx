@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, Play, RefreshCw } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Play, RefreshCw } from 'lucide-react';
 import { GeneratedSet, ScriptItem } from '../types';
 import { glossPairs, normalizeAnalysis, slangNote } from '../utils/analysis';
 import { buildCloze, ChunkMark, ClozeLevel } from '../utils/cloze';
+import { copyToClipboard, sentenceCopyText } from '../utils/copyText';
 import ClozeDrill from './ClozeDrill';
 import GlossText from './GlossText';
 
@@ -21,10 +22,14 @@ interface ScriptViewerProps {
   drillMode: boolean;
   drillLevel: ClozeLevel;
   drillRound: number;
+  /** Copying a line failed: the page says how to copy it by hand. */
+  onCopyFail?: () => void;
 }
 
 // Keeps the visible pill small while giving a finger a 40px target, without making the card taller.
 const HIT_AREA = "relative before:content-[''] before:absolute before:-inset-x-1 before:-inset-y-3";
+// Copy icon: 16px to see, 40px to press (12px each way), the card no taller.
+const HIT_COPY = "relative before:content-[''] before:absolute before:-inset-3";
 
 // A speaker keeps one colour whether or not the line is playing; the card stripe shows the active line.
 const speakerBadge = (speaker: string) => {
@@ -67,13 +72,29 @@ interface ScriptLineProps {
   drillMode: boolean;
   drillLevel: ClozeLevel;
   drillRound: number;
+  onCopyFail?: () => void;
 }
 
 const ScriptLine = React.memo(function ScriptLine({
   line, idx, isActive, scrollRefs, onPlaySentence, showAnalysis, showBreakdown,
-  pendingNote, onRetryAnalysis, drillMode, drillLevel, drillRound,
+  pendingNote, onRetryAnalysis, drillMode, drillLevel, drillRound, onCopyFail,
 }: ScriptLineProps) {
   const play = () => onPlaySentence(idx);
+
+  // Copy this line (same as the script app): a check for 1.5s when it worked, a notice only when it failed.
+  // Hidden in the drill, where it would give away the covered words.
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
+  const copyLine = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const ok = await copyToClipboard(sentenceCopyText(line));
+    if (!ok) { onCopyFail?.(); return; }
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+  };
+  const showCopy = !drillMode && !!line.text;
 
   const analysis = useMemo(
     () => normalizeAnalysis(line.word_analysis).map(item => ({ ...item, pairs: glossPairs(item), slangText: slangNote(item) })),
@@ -187,6 +208,19 @@ const ScriptLine = React.memo(function ScriptLine({
             {line.speaker}
           </span>
         )}
+        {showCopy && (
+          <button
+            type="button"
+            onClick={copyLine}
+            aria-label={copied ? '복사했어요' : `${idx + 1}번 문장 복사`}
+            title="이 문장 복사"
+            className={`${HIT_COPY} ml-auto flex items-center justify-center w-4 h-4 transition-colors ${copied
+              ? 'text-emerald-600 dark:text-emerald-400'
+              : 'text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400'}`}
+          >
+            {copied ? <Check size={13} strokeWidth={3} /> : <Copy size={13} />}
+          </button>
+        )}
       </div>
 
       {drill ? (
@@ -223,7 +257,7 @@ const ScriptLine = React.memo(function ScriptLine({
 
 export default React.memo(function ScriptViewer({
   generatedSets, currentSentenceIndex, showAnalysis, showBreakdown, scrollRefs, onPlaySentence,
-  analysisNote, onRetryAnalysis, drillMode, drillLevel, drillRound,
+  analysisNote, onRetryAnalysis, drillMode, drillLevel, drillRound, onCopyFail,
 }: ScriptViewerProps) {
   return (
     <div className="max-w-3xl mx-auto px-2 md:px-6 pt-2 pb-32">
@@ -246,6 +280,7 @@ export default React.memo(function ScriptViewer({
                 drillMode={drillMode}
                 drillLevel={drillLevel}
                 drillRound={drillRound}
+                onCopyFail={onCopyFail}
               />
             );
           })}
