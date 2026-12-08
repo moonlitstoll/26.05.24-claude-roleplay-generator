@@ -38,7 +38,8 @@ export const FLOAT_HIT_PAD = 6;
 // From the buttons to the edge of the script area (px), clear of the phone's edge swipe handles.
 export const FLOAT_EDGE = 10;
 
-// Strength (roleplay_float_alpha, %): faint enough to read the script through, solid while pressed.
+// Strength (roleplay_float_alpha, %): faint enough to read the script through. A press does not
+// change it (it used to turn 95% solid while pressed, which hid the words behind for that moment).
 // Above 60% the buttons hide the words underneath.
 export const FLOAT_ALPHA_MIN = 10;
 export const FLOAT_ALPHA_MAX = 60;
@@ -50,7 +51,6 @@ export const clampFloatAlpha = (v: unknown): number => {
   const stepped = Math.round(n / FLOAT_ALPHA_STEP) * FLOAT_ALPHA_STEP;
   return Math.min(FLOAT_ALPHA_MAX, Math.max(FLOAT_ALPHA_MIN, stepped));
 };
-export const FLOAT_OPACITY_PRESSED = 0.95;
 
 // Margins inside the script area. The bottom one keeps clear of the progress line on top of the bottom row.
 const EDGE_TOP = 8;

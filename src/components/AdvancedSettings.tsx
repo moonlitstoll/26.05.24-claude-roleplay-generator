@@ -215,7 +215,7 @@ export default function AdvancedSettings({
                     <span>흐리게</span>
                     <span>진하게</span>
                   </div>
-                  <p className={`${HINT} mt-1`}>왼쪽 그림에서 자리와 진하기를 확인하세요. 누르는 동안은 진하게 보여요.</p>
+                  <p className={`${HINT} mt-1`}>왼쪽 그림에서 자리와 진하기를 확인하세요. 눌러도 진하기는 그대로예요.</p>
                 </div>
               </div>
             )}

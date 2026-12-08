@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { TransportButton, Transport } from './TransportButtons';
 import { FLOAT_LOOK } from './transportLooks';
 import {
-  FLOAT_EDGE, FLOAT_HIT_PAD, FLOAT_OPACITY_PRESSED, FLOAT_ORDER, FloatSide, clampFloatAlpha, placeFloat,
+  FLOAT_EDGE, FLOAT_HIT_PAD, FLOAT_ORDER, FloatSide, clampFloatAlpha, placeFloat,
 } from '../utils/floatTransport';
 
 // One-hand buttons: translation view, prev, play, next and repeat, faint, over the script.
@@ -14,6 +14,7 @@ import {
 // Laid over the scroll area from outside, a swipe that starts on a button could not move the script;
 // inside, it scrolls as usual (and the swipe sends pointercancel, which also cancels a long press).
 // areaRef = the script scroll area, measured so the set never leaves it.
+// alphaPct = strength (setting, 10-60%). A press does not change it: turning solid hid the words behind.
 interface Props {
   transport: Transport;
   side: Exclude<FloatSide, 'off'>;
@@ -24,8 +25,6 @@ interface Props {
 
 export default function FloatingTransport({ transport, side, topPct, alphaPct, areaRef }: Props) {
   const [areaH, setAreaH] = useState(0);
-  const [pressed, setPressed] = useState(false);
-  const releaseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -41,16 +40,8 @@ export default function FloatingTransport({ transport, side, topPct, alphaPct, a
     return () => ro.disconnect();
   }, [areaRef]);
 
-  useEffect(() => () => { if (releaseTimer.current) clearTimeout(releaseTimer.current); }, []);
-
   if (!areaH) return null;
   const { top, size, gap } = placeFloat({ areaH, topPct });
-  const press = () => { if (releaseTimer.current) clearTimeout(releaseTimer.current); setPressed(true); };
-  // Stay solid a moment after the finger lifts, or a quick tap never shows it.
-  const release = () => {
-    if (releaseTimer.current) clearTimeout(releaseTimer.current);
-    releaseTimer.current = setTimeout(() => setPressed(false), 250);
-  };
 
   return (
     <div className="sticky top-0 h-0 z-40 max-w-3xl mx-auto pointer-events-none">
@@ -68,12 +59,8 @@ export default function FloatingTransport({ transport, side, topPct, alphaPct, a
           padding: `${FLOAT_HIT_PAD}px`,
           gap: `${gap}px`,
           ['--fs' as string]: `${size}px`,
-          opacity: pressed ? FLOAT_OPACITY_PRESSED : clampFloatAlpha(alphaPct) / 100,
+          opacity: clampFloatAlpha(alphaPct) / 100,
         }}
-        onPointerDown={press}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onPointerLeave={release}
         onClick={e => e.stopPropagation()}
       >
         {FLOAT_ORDER.map(kind => (

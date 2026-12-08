@@ -30,6 +30,15 @@ describe('both places draw the five buttons with TransportButton', () => {
   });
 });
 
+describe('a press does not change how solid the one-hand buttons are', () => {
+  // Turning solid while pressed hid the words behind for that moment.
+  it('has one strength, from the setting only', () => {
+    expect(float).toContain('opacity: clampFloatAlpha(alphaPct) / 100,');
+    expect(float).not.toMatch(/opacity:[^,]*\?/);
+    expect(float).not.toMatch(/onPointer(Down|Up|Cancel|Leave)/);
+  });
+});
+
 describe('the page hands one bundle to both', () => {
   it('builds transport once and passes it to both parts', () => {
     expect(page.match(/const transport: Transport = \{/g)).toHaveLength(1);
