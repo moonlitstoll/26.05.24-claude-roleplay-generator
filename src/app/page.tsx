@@ -27,6 +27,11 @@ import HeaderBar from '../components/HeaderBar';
 import AdvancedSettings from '../components/AdvancedSettings';
 import ScriptViewer from '../components/ScriptViewer';
 import PlaybackBar from '../components/PlaybackBar';
+import FloatingTransport from '../components/FloatingTransport';
+import type { Transport } from '../components/TransportButtons';
+import {
+  DEFAULT_FLOAT_ALPHA, DEFAULT_FLOAT_SIDE, DEFAULT_FLOAT_TOP, FloatSide, clampFloatAlpha, clampFloatTop, normalizeFloatSide,
+} from '../utils/floatTransport';
 import HistorySidebar from '../components/HistorySidebar';
 import ComposePanel from '../components/ComposePanel';
 import StudyToolbar from '../components/StudyToolbar';
@@ -84,6 +89,11 @@ export default function Home() {
   const [voiceNoticeClosed, setVoiceNoticeClosed] = useState(false);
   const [voiceRetrying, setVoiceRetrying] = useState(false);
   const [lineGap, setLineGap] = useState<LineGap>(DEFAULT_LINE_GAP);
+  // One-hand buttons: side (off/left/right), height (% of the script area) and strength (%).
+  const [floatSide, setFloatSide] = useState<FloatSide>(DEFAULT_FLOAT_SIDE);
+  const [floatTop, setFloatTop] = useState(DEFAULT_FLOAT_TOP);
+  const [floatAlpha, setFloatAlpha] = useState(DEFAULT_FLOAT_ALPHA);
+  const scriptAreaRef = useRef<HTMLDivElement>(null);
 
   // --- Data State ---
   const [generatedSets, setGeneratedSets] = useState<GeneratedSet[]>([]);
@@ -719,6 +729,9 @@ export default function Home() {
     dispatch({ type: 'SET_REPEAT_MODE', payload: normalizeRepeatMode(readLocal('roleplay_repeat_mode')) });
     dispatch({ type: 'SET_SPEED', payload: normalizeSpeed(readLocal('roleplay_playback_rate')) });
     setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
+    setFloatSide(normalizeFloatSide(readLocal('roleplay_float_side')));
+    setFloatTop(clampFloatTop(readLocal('roleplay_float_top')));
+    setFloatAlpha(clampFloatAlpha(readLocal('roleplay_float_alpha')));
     loadHistory();
     registerOfflineShell();
     requestPersistentStorage();
@@ -1216,6 +1229,38 @@ export default function Home() {
     writeLocal('roleplay_line_gap', String(gap));
   };
 
+  const handleFloatSideChange = (side: FloatSide) => {
+    setFloatSide(side);
+    writeLocal('roleplay_float_side', side);
+  };
+  const handleFloatTopChange = (pct: number) => {
+    const v = clampFloatTop(pct);
+    setFloatTop(v);
+    writeLocal('roleplay_float_top', String(v));
+  };
+  const handleFloatAlphaChange = (pct: number) => {
+    const v = clampFloatAlpha(pct);
+    setFloatAlpha(v);
+    writeLocal('roleplay_float_alpha', String(v));
+  };
+
+  // The values and actions of the transport buttons, built once and handed to both the bottom row and the
+  // one-hand buttons, so the two places can never act differently.
+  const transport: Transport = {
+    isPlaying,
+    repeatMode,
+    showAnalysis: viewAnalysis,
+    showBreakdown: viewBreakdown,
+    drillMode,
+    onTogglePlay: togglePlay,
+    onPrev: handlePrev,
+    onNext: handleNext,
+    onPrevRoleplay: () => roleplayNavRef.current.go(-1),
+    onNextRoleplay: () => roleplayNavRef.current.go(1),
+    onRepeatModeToggle: toggleRepeat,
+    onCycleAnalysis: cycleAnalysis,
+  };
+
   const handleVoiceEngineChange = (engine: VoiceEngine) => {
     setVoiceEngine(engine);
     writeLocal('roleplay_voice_engine', engine);
@@ -1303,7 +1348,10 @@ export default function Home() {
         />
       )}
 
-      <div key={showCompose ? 'compose' : 'script'} className="flex-1 min-h-0 overflow-y-auto">
+      <div key={showCompose ? 'compose' : 'script'} ref={scriptAreaRef} className="flex-1 min-h-0 overflow-y-auto">
+        {floatSide !== 'off' && hasScript && !showCompose && totalSentences > 0 && (
+          <FloatingTransport transport={transport} side={floatSide} topPct={floatTop} alphaPct={floatAlpha} areaRef={scriptAreaRef} />
+        )}
         {showCompose ? (
           <ComposePanel
             input={input}
@@ -1355,27 +1403,16 @@ export default function Home() {
 
       {totalSentences > 0 && (
         <PlaybackBar
-          isPlaying={isPlaying}
+          transport={transport}
           currentTime={currentTime}
           duration={duration}
           playbackSpeed={playbackSpeed}
-          repeatMode={repeatMode}
-          showAnalysis={viewAnalysis}
-          showBreakdown={viewBreakdown}
-          drillMode={drillMode}
           showSpeedPopup={showSpeedPopup}
-          onTogglePlay={togglePlay}
-          onPrev={handlePrev}
-          onNext={handleNext}
-          onPrevRoleplay={() => roleplayNavRef.current.go(-1)}
-          onNextRoleplay={() => roleplayNavRef.current.go(1)}
           onSpeedChange={(speed) => {
             dispatch({ type: 'SET_SPEED', payload: speed });
             writeLocal('roleplay_playback_rate', String(speed));
             setShowSpeedPopup(false);
           }}
-          onRepeatModeToggle={toggleRepeat}
-          onCycleAnalysis={cycleAnalysis}
           onToggleSpeedPopup={() => setShowSpeedPopup(!showSpeedPopup)}
         />
       )}
@@ -1386,11 +1423,17 @@ export default function Home() {
           modelType={modelType}
           voiceEngine={voiceEngine}
           lineGap={lineGap}
+          floatSide={floatSide}
+          floatTop={floatTop}
+          floatAlpha={floatAlpha}
           theme={theme}
           onApiKeyChange={handleApiKeyChange}
           onModelChange={handleModelChange}
           onVoiceEngineChange={handleVoiceEngineChange}
           onLineGapChange={handleLineGapChange}
+          onFloatSideChange={handleFloatSideChange}
+          onFloatTopChange={handleFloatTopChange}
+          onFloatAlphaChange={handleFloatAlphaChange}
           onThemeChange={setTheme}
           onClose={() => setShowAdvanced(false)}
         />

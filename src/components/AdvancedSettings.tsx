@@ -8,17 +8,27 @@ import { VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VoiceEngine } fro
 import { ThemePref, THEME_OPTIONS } from '../utils/theme';
 import { isOfflineReady, offlineSupported } from '../utils/offline';
 import { LINE_GAPS, LINE_GAP_LABEL, LineGap } from '../utils/playlist';
+import {
+  FLOAT_ALPHA_MAX, FLOAT_ALPHA_MIN, FLOAT_ALPHA_STEP, FLOAT_ORDER, FLOAT_SIDES, FLOAT_SIDE_LABEL, FLOAT_TOP_MAX, FLOAT_TOP_MIN,
+  FLOAT_TOP_STEP, FloatSide, clampFloatAlpha, placeFloat,
+} from '../utils/floatTransport';
 
 interface AdvancedSettingsProps {
   apiKey: string;
   modelType: string;
   voiceEngine: VoiceEngine;
   lineGap: LineGap;
+  floatSide: FloatSide;
+  floatTop: number;
+  floatAlpha: number;
   theme: ThemePref;
   onApiKeyChange: (key: string) => void;
   onModelChange: (model: string) => void;
   onVoiceEngineChange: (engine: VoiceEngine) => void;
   onLineGapChange: (gap: LineGap) => void;
+  onFloatSideChange: (side: FloatSide) => void;
+  onFloatTopChange: (pct: number) => void;
+  onFloatAlphaChange: (pct: number) => void;
   onThemeChange: (theme: ThemePref) => void;
   onClose: () => void;
 }
@@ -27,8 +37,40 @@ const THEME_LABEL: Record<ThemePref, string> = { system: '시스템', light: '�
 const LABEL = 'text-sm font-bold text-slate-700 dark:text-slate-300';
 const HINT = 'text-[11px] text-slate-500 dark:text-slate-400';
 
+// Preview of the one-hand buttons: the settings cover the screen, so the real buttons cannot be seen.
+// A small phone drawing uses the same placement (placeFloat); its script area is a usual phone height (520px).
+const PREVIEW_AREA_H = 520;
+const PREVIEW_SCALE = 0.22;
+function FloatPreview({ side, topPct, alphaPct }: { side: FloatSide; topPct: number; alphaPct: number }) {
+  const { top, size, gap } = placeFloat({ areaH: PREVIEW_AREA_H, topPct });
+  const k = PREVIEW_SCALE;
+  const dot = Math.round(size * k);
+  return (
+    <div aria-hidden="true" className="shrink-0 w-[74px] rounded-xl border-2 border-slate-300 dark:border-slate-600 overflow-hidden bg-slate-50 dark:bg-slate-900">
+      <div className="h-[10px] bg-slate-200 dark:bg-slate-700" />
+      <div className="relative px-1.5 py-1.5 space-y-[5px]" style={{ height: `${Math.round(PREVIEW_AREA_H * k)}px` }}>
+        {Array.from({ length: 13 }, (_, i) => (
+          <div key={i} className="h-[3px] rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
+        ))}
+        <div
+          data-float-preview
+          className={`absolute flex flex-col ${side === 'left' ? 'left-1' : 'right-1'}`}
+          style={{ top: `${Math.round(top * k)}px`, gap: `${Math.max(1, Math.round(gap * k))}px`, opacity: clampFloatAlpha(alphaPct) / 100 }}
+        >
+          {/* Same colours as the real buttons (FLOAT_LOOK), so the chosen strength looks about right. */}
+          {FLOAT_ORDER.map(kind => (
+            <span key={kind} className={`rounded-full ${kind === 'play' ? 'bg-indigo-600' : 'bg-slate-900 dark:bg-white'}`} style={{ width: `${dot}px`, height: `${dot}px` }} />
+          ))}
+        </div>
+      </div>
+      <div className="h-[16px] bg-slate-200 dark:bg-slate-700" />
+    </div>
+  );
+}
+
 export default function AdvancedSettings({
-  apiKey, modelType, voiceEngine, lineGap, theme, onApiKeyChange, onModelChange, onVoiceEngineChange, onLineGapChange, onThemeChange, onClose,
+  apiKey, modelType, voiceEngine, lineGap, floatSide, floatTop, floatAlpha, theme,
+  onApiKeyChange, onModelChange, onVoiceEngineChange, onLineGapChange, onFloatSideChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   useBackLayer(true, onClose);
   const [offlineReady, setOfflineReady] = useState(false);
@@ -114,6 +156,69 @@ export default function AdvancedSettings({
               ))}
             </div>
             <p className={HINT}>한 문장을 듣고 따라 말할 틈이에요. 롤플레이가 바뀔 때는 2초 쉬어요.</p>
+          </div>
+
+          <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
+            <span className={LABEL}>한 손 버튼</span>
+            <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+              {FLOAT_SIDES.map(side => (
+                <button
+                  key={side}
+                  onClick={() => onFloatSideChange(side)}
+                  aria-pressed={floatSide === side}
+                  className={`flex-1 py-2 text-sm font-bold transition-colors ${floatSide === side
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
+                >
+                  {FLOAT_SIDE_LABEL[side]}
+                </button>
+              ))}
+            </div>
+            <p className={`${HINT} leading-relaxed`}>번역 보기·이전·재생·다음·반복 버튼을 대본 옆에 흐리게 한 벌 더 띄워요. 아래 줄 버튼과 똑같이 움직여요.</p>
+            {floatSide !== 'off' && (
+              <div className="flex items-center gap-4 pt-1">
+                <FloatPreview side={floatSide} topPct={floatTop} alphaPct={floatAlpha} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="float-top" className={LABEL}>높이</label>
+                    <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{floatTop}%</span>
+                  </div>
+                  <input
+                    id="float-top"
+                    type="range"
+                    min={FLOAT_TOP_MIN}
+                    max={FLOAT_TOP_MAX}
+                    step={FLOAT_TOP_STEP}
+                    value={floatTop}
+                    onChange={e => onFloatTopChange(parseInt(e.target.value, 10))}
+                    className="w-full h-2 mt-3 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                  />
+                  <div className={`flex justify-between ${HINT} mt-2 font-bold px-1`}>
+                    <span>위</span>
+                    <span>아래</span>
+                  </div>
+                  <div className="flex items-center justify-between mt-3">
+                    <label htmlFor="float-alpha" className={LABEL}>진하기</label>
+                    <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{floatAlpha}%</span>
+                  </div>
+                  <input
+                    id="float-alpha"
+                    type="range"
+                    min={FLOAT_ALPHA_MIN}
+                    max={FLOAT_ALPHA_MAX}
+                    step={FLOAT_ALPHA_STEP}
+                    value={floatAlpha}
+                    onChange={e => onFloatAlphaChange(parseInt(e.target.value, 10))}
+                    className="w-full h-2 mt-3 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                  />
+                  <div className={`flex justify-between ${HINT} mt-2 font-bold px-1`}>
+                    <span>흐리게</span>
+                    <span>진하게</span>
+                  </div>
+                  <p className={`${HINT} mt-1`}>왼쪽 그림에서 자리와 진하기를 확인하세요. 누르는 동안은 진하게 보여요.</p>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
