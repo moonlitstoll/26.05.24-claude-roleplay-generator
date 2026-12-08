@@ -1,71 +1,39 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { GeneratedSet } from '../types';
 
-interface MediaSessionHandlers {
-  togglePlay: () => void;
-  handlePrev: () => void;
-  handleNext: () => void;
+interface MediaSessionInfo {
+  /** Roleplay title. */
+  title: string;
+  /** e.g. "3/12번째 롤플레이 · 7/24문장". */
+  detail: string;
+  /** Lock screen and headset ⏮⏭. They have no long press, so the page decides what one press means. */
+  onPrev: () => void;
+  onNext: () => void;
 }
 
-interface MediaSessionConfig {
-  currentSentenceIndex: number;
-  generatedSets: GeneratedSet[];
-  isPlaying: boolean;
-  activePlayerRef: React.MutableRefObject<'A' | 'B' | 'Merged'>;
-  mergedAudioRef: React.MutableRefObject<HTMLAudioElement | null>;
-}
-
-export function useMediaSession(
-  handlers: MediaSessionHandlers,
-  config: MediaSessionConfig
-) {
-  const handlersRef = useRef(handlers);
-  const generatedSetsRef = useRef(config.generatedSets);
-
-  const isPlayingRef = useRef(config.isPlaying);
+/**
+ * Lock screen and headset buttons. Play and pause are left to the browser, which pauses and resumes the
+ * element that is really playing: the script app took them over once and, with the screen off, ended up
+ * with the clock running and no sound. ⏮⏭ are set once and always call the newest handlers.
+ */
+export function useMediaSession({ title, detail, onPrev, onNext }: MediaSessionInfo) {
+  const handlersRef = useRef({ onPrev, onNext });
+  useEffect(() => { handlersRef.current = { onPrev, onNext }; });
 
   useEffect(() => {
-    handlersRef.current = handlers;
-    isPlayingRef.current = config.isPlaying;
-  }, [handlers, config.isPlaying]);
+    if (!('mediaSession' in navigator)) return;
+    const session = navigator.mediaSession;
+    const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try { session.setActionHandler(action, handler); } catch { /* not supported here */ }
+    };
+    set('previoustrack', () => handlersRef.current.onPrev());
+    set('nexttrack', () => handlersRef.current.onNext());
+    return () => { set('previoustrack', null); set('nexttrack', null); };
+  }, []);
 
   useEffect(() => {
-    generatedSetsRef.current = config.generatedSets;
-  }, [config.generatedSets]);
-
-  useEffect(() => {
-    if (!('mediaSession' in navigator) || config.currentSentenceIndex === -1 || config.generatedSets.length === 0) return;
-
-    const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
-
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: `Sentence ${config.currentSentenceIndex + 1} of ${total}`,
-      artist: "RealWait Roleplay",
-      album: generatedSetsRef.current[0]?.input || "Roleplay Session",
-    });
-
-    if (config.activePlayerRef.current === 'Merged' && config.mergedAudioRef.current && config.mergedAudioRef.current.duration) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration: config.mergedAudioRef.current.duration,
-          playbackRate: config.mergedAudioRef.current.playbackRate || 1.0,
-          position: config.mergedAudioRef.current.currentTime
-        });
-      } catch (e) {
-        console.warn("setPositionState failed", e);
-      }
-    }
-
-    navigator.mediaSession.setActionHandler('play', () => { if (!isPlayingRef.current) handlersRef.current.togglePlay(); });
-    navigator.mediaSession.setActionHandler('pause', () => { if (isPlayingRef.current) handlersRef.current.togglePlay(); });
-    navigator.mediaSession.setActionHandler('previoustrack', () => handlersRef.current.handlePrev());
-    navigator.mediaSession.setActionHandler('nexttrack', () => handlersRef.current.handleNext());
-    navigator.mediaSession.setActionHandler('seekto', (details) => {
-      if (details.seekTime !== undefined && config.activePlayerRef.current === 'Merged' && config.mergedAudioRef.current) {
-        config.mergedAudioRef.current.currentTime = details.seekTime;
-      }
-    });
-  }, [config.currentSentenceIndex, config.generatedSets, config.isPlaying]);
+    if (!('mediaSession' in navigator) || !title) return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist: detail, album: 'RealTalk' });
+  }, [title, detail]);
 }

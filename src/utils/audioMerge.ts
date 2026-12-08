@@ -1,39 +1,56 @@
-export const mergeAudioToWav = async (blobs: Blob[]): Promise<{ blob: Blob, duration: number, timeline: { start: number, end: number, index: number }[] }> => {
+export interface MergeOptions {
+    /** Silence between two lines, in seconds. */
+    gap?: number;
+    /** Silence after the last line, in seconds. */
+    tail?: number;
+}
+
+/**
+ * Where each line sits in the merged file. `end` is where the voice stops, not where the silence after it
+ * stops: a line repeated with the screen off is noticed a quarter second late at worst, and the silence
+ * after it keeps the next line's first sound from leaking out.
+ */
+export function buildTimeline(durations: number[], gap = 0): { start: number; end: number; index: number }[] {
+    let offset = 0;
+    return durations.map((duration, index) => {
+        const segment = { start: offset, end: offset + duration, index };
+        offset += duration + gap;
+        return segment;
+    });
+}
+
+export const mergeAudioToWav = async (
+    blobs: Blob[],
+    { gap = 0, tail = 0 }: MergeOptions = {},
+): Promise<{ blob: Blob, duration: number, timeline: { start: number, end: number, index: number }[] }> => {
     const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
     const audioBuffers: AudioBuffer[] = [];
-    const timeline: { start: number, end: number, index: number }[] = [];
-    let currentOffset = 0;
 
     // 1. Decode all blobs to AudioBuffers
     try {
         for (let i = 0; i < blobs.length; i++) {
             const arrayBuffer = await blobs[i].arrayBuffer();
-            const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-            audioBuffers.push(audioBuffer);
-
-            timeline.push({
-                start: currentOffset,
-                end: currentOffset + audioBuffer.duration,
-                index: i
-            });
-            currentOffset += audioBuffer.duration;
+            audioBuffers.push(await audioContext.decodeAudioData(arrayBuffer));
         }
     } finally {
         audioContext.close().catch(() => {});
     }
 
-    // 2. Calculate Total Length
-    const totalLength = audioBuffers.reduce((acc, buf) => acc + buf.length, 0);
     const numberOfChannels = audioBuffers[0]?.numberOfChannels || 2;
     const sampleRate = audioBuffers[0]?.sampleRate || 44100;
+    const gapFrames = Math.round(gap * sampleRate);
+    const tailFrames = Math.round(tail * sampleRate);
+    // The timeline counts whole frames, so it matches the file exactly.
+    const timeline = buildTimeline(audioBuffers.map(b => b.length / sampleRate), gapFrames / sampleRate);
 
-    // 3. Create Output Buffer
-    // We do manual interleaving to create WAV data
-    // WAV format: 16-bit PCM
+    // 2. Calculate Total Length (silence included)
+    const voiceFrames = audioBuffers.reduce((acc, buf) => acc + buf.length, 0);
+    const totalLength = voiceFrames + gapFrames * Math.max(0, audioBuffers.length - 1) + tailFrames;
+
+    // 3. Create Output Buffer: 16-bit PCM WAV, interleaved by hand
     const buffer = new ArrayBuffer(44 + totalLength * numberOfChannels * 2);
     const view = new DataView(buffer);
 
-    // Helper to write string
     const writeString = (view: DataView, offset: number, string: string) => {
         for (let i = 0; i < string.length; i++) {
             view.setUint8(offset + i, string.charCodeAt(i));
@@ -59,20 +76,21 @@ export const mergeAudioToWav = async (blobs: Blob[]): Promise<{ blob: Blob, dura
     writeString(view, 36, 'data');
     view.setUint32(40, totalLength * numberOfChannels * 2, true); // Subchunk2Size
 
-    // 4. Interleave and Write Samples
+    // 4. Interleave and Write Samples. A new ArrayBuffer is all zeros, so silence is just skipped over.
     let offset = 44;
-    for (const buf of audioBuffers) {
+    audioBuffers.forEach((buf, n) => {
+        const channels = Array.from({ length: numberOfChannels }, (_, c) => buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)));
         for (let i = 0; i < buf.length; i++) {
             for (let channel = 0; channel < numberOfChannels; channel++) {
-                const sample = buf.getChannelData(channel)[i];
                 // Clamp and scale to 16-bit
-                const s = Math.max(-1, Math.min(1, sample));
+                const s = Math.max(-1, Math.min(1, channels[channel][i]));
                 view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
                 offset += 2;
             }
         }
-    }
+        if (n < audioBuffers.length - 1) offset += gapFrames * numberOfChannels * 2;
+    });
 
     const wavBlob = new Blob([view], { type: 'audio/wav' });
-    return { blob: wavBlob, duration: currentOffset, timeline };
+    return { blob: wavBlob, duration: totalLength / sampleRate, timeline };
 };

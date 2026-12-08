@@ -7,15 +7,18 @@ import { MODELS } from '../constants/models';
 import { VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VoiceEngine } from '../constants/voices';
 import { ThemePref, THEME_OPTIONS } from '../utils/theme';
 import { isOfflineReady, offlineSupported } from '../utils/offline';
+import { LINE_GAPS, LINE_GAP_LABEL, LineGap } from '../utils/playlist';
 
 interface AdvancedSettingsProps {
   apiKey: string;
   modelType: string;
   voiceEngine: VoiceEngine;
+  lineGap: LineGap;
   theme: ThemePref;
   onApiKeyChange: (key: string) => void;
   onModelChange: (model: string) => void;
   onVoiceEngineChange: (engine: VoiceEngine) => void;
+  onLineGapChange: (gap: LineGap) => void;
   onThemeChange: (theme: ThemePref) => void;
   onClose: () => void;
 }
@@ -25,7 +28,7 @@ const LABEL = 'text-sm font-bold text-slate-700 dark:text-slate-300';
 const HINT = 'text-[11px] text-slate-500 dark:text-slate-400';
 
 export default function AdvancedSettings({
-  apiKey, modelType, voiceEngine, theme, onApiKeyChange, onModelChange, onVoiceEngineChange, onThemeChange, onClose,
+  apiKey, modelType, voiceEngine, lineGap, theme, onApiKeyChange, onModelChange, onVoiceEngineChange, onLineGapChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   useBackLayer(true, onClose);
   const [offlineReady, setOfflineReady] = useState(false);
@@ -45,7 +48,7 @@ export default function AdvancedSettings({
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">설정</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">키 · 음성 · 화면 · 모델</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">키 · 음성 · 재생 · 화면 · 모델</p>
             </div>
           </div>
           <button onClick={onClose} aria-label="설정 닫기" className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-colors">
@@ -92,6 +95,25 @@ export default function AdvancedSettings({
               ))}
             </div>
             <p className={HINT}>{VOICE_ENGINE_HINT[voiceEngine]} 다음에 만드는 대본부터 바뀌어요.</p>
+          </div>
+
+          <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
+            <span className={LABEL}>문장 사이 쉼</span>
+            <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+              {LINE_GAPS.map(gap => (
+                <button
+                  key={gap}
+                  onClick={() => onLineGapChange(gap)}
+                  aria-pressed={lineGap === gap}
+                  className={`flex-1 py-2 text-sm font-bold transition-colors ${lineGap === gap
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
+                >
+                  {LINE_GAP_LABEL[gap]}
+                </button>
+              ))}
+            </div>
+            <p className={HINT}>한 문장을 듣고 따라 말할 틈이에요. 롤플레이가 바뀔 때는 2초 쉬어요.</p>
           </div>
 
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">

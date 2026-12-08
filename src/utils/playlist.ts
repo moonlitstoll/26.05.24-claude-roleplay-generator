@@ -1,0 +1,99 @@
+// Listening on the move: what plays after what. Every caller (the end of a script, the ⏮⏭ buttons,
+// the lock screen) goes through these functions, so they cannot disagree about the order.
+
+/** all = every saved roleplay one after another; session = this roleplay only; sentence = this line only. */
+export type RepeatMode = 'all' | 'session' | 'sentence';
+export const REPEAT_MODES: RepeatMode[] = ['all', 'session', 'sentence'];
+export const DEFAULT_REPEAT_MODE: RepeatMode = 'all';
+
+export const nextRepeatMode = (mode: RepeatMode): RepeatMode =>
+  REPEAT_MODES[(REPEAT_MODES.indexOf(mode) + 1) % REPEAT_MODES.length];
+
+export const normalizeRepeatMode = (value: string | null | undefined): RepeatMode =>
+  REPEAT_MODES.includes(value as RepeatMode) ? (value as RepeatMode) : DEFAULT_REPEAT_MODE;
+
+export const REPEAT_MODE_NOTICE: Record<RepeatMode, string> = {
+  all: '저장된 롤플레이를 모두 이어서 들어요',
+  session: '이 롤플레이만 반복해요',
+  sentence: '한 문장만 반복해요',
+};
+
+/** Silence between two lines, in seconds: room to repeat the line aloud. */
+export const LINE_GAPS = [0, 0.5, 1] as const;
+export type LineGap = (typeof LINE_GAPS)[number];
+export const DEFAULT_LINE_GAP: LineGap = 0.5;
+export const LINE_GAP_LABEL: Record<LineGap, string> = { 0: '없음', 0.5: '0.5초', 1: '1초' };
+
+export const normalizeLineGap = (value: string | null | undefined): LineGap => {
+  const n = Number(value);
+  return value != null && value !== '' && LINE_GAPS.includes(n as LineGap) ? (n as LineGap) : DEFAULT_LINE_GAP;
+};
+
+/** Silence after the last line, so a change of roleplay can be heard. */
+export const ROLEPLAY_GAP = 2;
+
+export const SPEED_MIN = 0.5;
+export const SPEED_MAX = 2.0;
+export const normalizeSpeed = (value: string | null | undefined): number => {
+  const n = Number(value);
+  return value && Number.isFinite(n) && n >= SPEED_MIN && n <= SPEED_MAX ? Math.round(n * 10) / 10 : 1.0;
+};
+
+interface PlayableSession<A> {
+  id: string;
+  language: string;
+  lastAccent?: 'north' | 'south';
+  audioMap?: Record<number, A>;
+  audioMapSouth?: Record<number, A>;
+  sets: { script: unknown[] }[];
+}
+
+const isSouth = (s: Pick<PlayableSession<unknown>, 'language' | 'lastAccent'>) =>
+  s.language === 'Vietnamese' && (s.lastAccent || 'north') === 'south';
+
+/** The voices a saved roleplay plays with: the accent it was last opened with, as opening it does. */
+export function sessionAudio<A>(s: PlayableSession<A>): Record<number, A> {
+  return (isSouth(s) ? s.audioMapSouth : s.audioMap) ?? {};
+}
+
+export const lineCount = (s: Pick<PlayableSession<unknown>, 'sets'>) =>
+  s.sets.reduce((sum, set) => sum + set.script.length, 0);
+
+export const hasVoice = (s: PlayableSession<unknown>) => Object.keys(sessionAudio(s)).length > 0;
+
+/**
+ * Names one finished merge of a roleplay's voices. The same name means the same sound file, so a merge
+ * made ahead of time can be used as it is, and nothing is merged twice.
+ */
+export const mergeKey = (id: string, south: boolean, voices: number, gap: number) =>
+  `${id}|${south ? 'south' : 'north'}|${voices}|${gap}`;
+
+export const sessionMergeKey = (s: PlayableSession<unknown>, gap: number) =>
+  mergeKey(s.id, isSouth(s), Object.keys(sessionAudio(s)).length, gap);
+
+/**
+ * The roleplay `step` places from `currentId` in list order that has a voice, wrapping around at the ends.
+ * The current one is never returned: null means there is no other roleplay to go to.
+ * When the current one is not in the list yet (still being saved), next is the first one and previous the last.
+ */
+export function neighborRoleplay<T extends { id: string }>(
+  list: T[], currentId: string | undefined, step: 1 | -1, playable: (item: T) => boolean,
+): T | null {
+  const n = list.length;
+  const at = list.findIndex(item => item.id === currentId);
+  for (let k = 1; k <= n; k++) {
+    const i = at < 0 ? (step === 1 ? k - 1 : n - k) : (((at + step * k) % n) + n) % n;
+    const item = list[i];
+    if (item.id !== currentId && playable(item)) return item;
+  }
+  return null;
+}
+
+/** Where the current roleplay is among the ones that can play: "3 of 12". Null when it is not saved yet. */
+export function playlistPosition<T extends { id: string }>(
+  list: T[], currentId: string | undefined, playable: (item: T) => boolean,
+): { position: number; count: number } | null {
+  const playing = list.filter(playable);
+  const at = playing.findIndex(item => item.id === currentId);
+  return at < 0 ? null : { position: at + 1, count: playing.length };
+}

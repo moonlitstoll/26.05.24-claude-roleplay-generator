@@ -12,6 +12,10 @@ import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStor
 import { VoiceEngine, normalizeVoiceEngine } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { sessionTitle } from '../utils/sessionTitle';
+import {
+  DEFAULT_LINE_GAP, LineGap, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
+  nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistPosition, sessionAudio, sessionMergeKey,
+} from '../utils/playlist';
 import { usePlaybackReducer } from '../hooks/usePlaybackReducer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useMediaSession } from '../hooks/useMediaSession';
@@ -79,6 +83,7 @@ export default function Home() {
   const [spareLines, setSpareLines] = useState<number[]>([]);
   const [voiceNoticeClosed, setVoiceNoticeClosed] = useState(false);
   const [voiceRetrying, setVoiceRetrying] = useState(false);
+  const [lineGap, setLineGap] = useState<LineGap>(DEFAULT_LINE_GAP);
 
   // --- Data State ---
   const [generatedSets, setGeneratedSets] = useState<GeneratedSet[]>([]);
@@ -151,6 +156,17 @@ export default function Home() {
   const activeSetIdRef = useRef<string | null>(null);
   // History saves run one after another so an older snapshot cannot overwrite a newer one.
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  // Listening on: the name of the merged file that is loaded, the next roleplay's file made ahead (and the one
+  // being made), the next line waiting out the silence before it, and a roleplay to start once its voices are in.
+  const mergedKeyRef = useRef<string | null>(null);
+  const preparedRef = useRef<{ id: string; key: string; url: string; timeline: TimelineSegment[] } | null>(null);
+  const preparingRef = useRef<string | null>(null);
+  const pendingStartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoplayIdRef = useRef<string | null>(null);
+  const lineGapRef = useRef(lineGap);
+  const historyRef = useRef<SavedSession[]>([]);
+  // Set further down, once the roleplay can be opened; the buttons and the end of a roleplay call it from here.
+  const roleplayNavRef = useRef<{ go: (step: 1 | -1) => void }>({ go: () => {} });
 
   useEffect(() => {
     generatedSetsRef.current = generatedSets;
@@ -160,14 +176,30 @@ export default function Home() {
     repeatModeRef.current = repeatMode;
     languageRef.current = language;
   }, [generatedSets, audioUrls, audioUrlsSouth, currentSentenceIndex, repeatMode, language]);
+  useEffect(() => {
+    lineGapRef.current = lineGap;
+    historyRef.current = history;
+  }, [lineGap, history]);
 
   useEffect(() => {
     if (audioRefA.current) audioRefA.current.playbackRate = playbackSpeed;
     if (audioRefB.current) audioRefB.current.playbackRate = playbackSpeed;
   }, [playbackSpeed, isPlaying]);
 
+  const clearPendingStart = React.useCallback(() => {
+    if (pendingStartRef.current) clearTimeout(pendingStartRef.current);
+    pendingStartRef.current = null;
+  }, []);
+  /** Runs `start` after `seconds` of silence, unless something else is played or paused first. */
+  const afterSilence = React.useCallback((seconds: number, start: () => void) => {
+    clearPendingStart();
+    if (seconds <= 0) { start(); return; }
+    pendingStartRef.current = setTimeout(() => { pendingStartRef.current = null; start(); }, seconds * 1000);
+  }, [clearPendingStart]);
+
   // --- Audio Cleanup ---
   const cleanupAudio = React.useCallback(() => {
+    clearPendingStart();
     dispatch({ type: 'SET_PLAYING', payload: false });
     activePlayerRef.current = 'A';
 
@@ -191,6 +223,7 @@ export default function Home() {
     mergeJobRef.current++;
     if (mergedUrlRef.current) URL.revokeObjectURL(mergedUrlRef.current);
     mergedUrlRef.current = null;
+    mergedKeyRef.current = null;
 
     setAudioUrls({});
     setAudioUrlsSouth({});
@@ -199,18 +232,19 @@ export default function Home() {
     setIsMerging(false);
     setSpareLines([]);
     setVoiceNoticeClosed(false);
-  }, [dispatch]);
+  }, [dispatch, clearPendingStart]);
 
   useEffect(() => {
     return () => cleanupAudio();
   }, [cleanupAudio]);
 
   // --- Audio Merge ---
-  const mergeAudio = async (urls: AudioMap) => {
+  const mergeAudio = async (urls: AudioMap, key: string, gap: number) => {
     if (Object.keys(urls).length === 0) return;
     // A merge that finishes after another script was opened must not replace that script's sound.
     const job = ++mergeJobRef.current;
     const isStale = () => mergeJobRef.current !== job;
+    mergedKeyRef.current = key;
     setIsMerging(true);
     try {
       const sortedIndices = Object.keys(urls).map(Number).sort((a, b) => a - b);
@@ -220,7 +254,7 @@ export default function Home() {
         blobs.push(blob);
       }
 
-      const { blob, timeline: wavTimeline } = await mergeAudioToWav(blobs);
+      const { blob, timeline: wavTimeline } = await mergeAudioToWav(blobs, { gap, tail: ROLEPLAY_GAP });
       if (isStale()) return;
       const mappedTimeline = wavTimeline.map((item, i) => ({
         ...item,
@@ -236,6 +270,7 @@ export default function Home() {
     } catch (e) {
       if (isStale()) return;
       console.error("Merge failed", e);
+      mergedKeyRef.current = null;
       setIsMergedMode(false);
     } finally {
       if (!isStale()) setIsMerging(false);
@@ -245,12 +280,16 @@ export default function Home() {
   useEffect(() => {
     const hasAudio = Object.keys(audioUrls).length > 0 || Object.keys(audioUrlsSouth).length > 0;
     if (!loading && !audioLoading && generatedSets.length > 0 && hasAudio) {
-      const activeUrls = (language === 'Vietnamese' && vietnameseAccent === 'south') ? audioUrlsSouth : audioUrls;
-      if (Object.keys(activeUrls).length === totalSentences && totalSentences > 0) {
-        mergeAudio(activeUrls);
+      const south = language === 'Vietnamese' && vietnameseAccent === 'south';
+      const activeUrls = south ? audioUrlsSouth : audioUrls;
+      const count = Object.keys(activeUrls).length;
+      if (count === totalSentences && totalSentences > 0) {
+        // Not again for the same file, e.g. one made ahead for listening on, or after each analysis update.
+        const key = mergeKey(generatedSets[0].id, south, count, lineGap);
+        if (mergedKeyRef.current !== key) mergeAudio(activeUrls, key, lineGap);
       }
     }
-  }, [loading, audioLoading, audioUrls, audioUrlsSouth, totalSentences, language, vietnameseAccent]);
+  }, [loading, audioLoading, audioUrls, audioUrlsSouth, totalSentences, language, vietnameseAccent, lineGap, generatedSets]);
 
   // --- URL Resolution Helper ---
   const getUrlForIndex = React.useCallback((index: number) => {
@@ -261,7 +300,7 @@ export default function Home() {
     return audioUrls[index];
   }, [language, vietnameseAccent, audioUrls, audioUrlsSouth]);
 
-  const getNextStep = React.useCallback((currentIdx: number, total: number, _sets: GeneratedSet[], mode: 'sentence' | 'session') => {
+  const getNextStep = React.useCallback((currentIdx: number, total: number, _sets: GeneratedSet[], mode: RepeatMode) => {
     if (mode === 'sentence') {
       return { index: currentIdx, url: getUrlForIndex(currentIdx) };
     }
@@ -312,8 +351,23 @@ export default function Home() {
     });
   }, [playbackSpeed, activeElement, dispatch]);
 
+  // The merged player's file. Set by hand, not as a React prop: when the next roleplay's file was made ahead it
+  // is put in at once and playing, and setting the same file again would restart it.
+  useEffect(() => {
+    const el = mergedAudioRef.current;
+    if (!el || !mergedAudioUrl || el.getAttribute('src') === mergedAudioUrl) return;
+    // A new merge of the script that is playing (another gap chosen, a voice added): carry on at the same line.
+    const resume = activePlayerRef.current === 'Merged' && !el.paused;
+    el.src = mergedAudioUrl;
+    if (resume) {
+      el.currentTime = audioTimeline.find(s => s.index === currentSentenceIndexRef.current)?.start ?? 0;
+      startAudio(el);
+    }
+  }, [mergedAudioUrl, audioTimeline, startAudio]);
+
   const togglePlay = React.useCallback(() => {
     if (isPlaying) {
+      clearPendingStart();
       [audioRefA, audioRefB, mergedAudioRef].forEach(ref => ref.current?.pause());
       dispatch({ type: 'SET_PLAYING', payload: false });
       return;
@@ -329,10 +383,11 @@ export default function Home() {
     const from = Math.max(0, currentSentenceIndexRef.current);
     if (getUrlForIndex(from)) handlersRef.current.playSentence(from);
     else handlersRef.current.handleNext();
-  }, [isPlaying, getUrlForIndex, activeElement, startAudio, dispatch]);
+  }, [isPlaying, getUrlForIndex, activeElement, startAudio, dispatch, clearPendingStart]);
 
   const playSentence = React.useCallback((index: number) => {
     if (index < 0 || index >= totalSentences) return;
+    clearPendingStart();
 
     const url = getUrlForIndex(index);
     if (!url) {
@@ -358,16 +413,19 @@ export default function Home() {
 
     dispatch({ type: 'PLAY_SENTENCE', payload: { index } });
     currentSentenceIndexRef.current = index;
-  }, [totalSentences, getUrlForIndex, getNextStep, generatedSets, repeatMode, startAudio, preloadNextTrack, isMergedMode, audioTimeline, dispatch]);
+  }, [totalSentences, getUrlForIndex, getNextStep, generatedSets, repeatMode, startAudio, preloadNextTrack, isMergedMode, audioTimeline, dispatch, clearPendingStart]);
 
   const handleTrackEnded = React.useCallback((playerKey: 'A' | 'B') => {
     if (playerKey !== activePlayerRef.current) return;
+    const gap = lineGapRef.current;
 
     if (repeatModeRef.current === 'sentence') {
       const activeAudio = playerKey === 'A' ? audioRefA.current : audioRefB.current;
       if (activeAudio) {
-        activeAudio.currentTime = 0;
-        activeAudio.play().catch(e => console.error("Loop re-play failed", e));
+        afterSilence(gap, () => {
+          activeAudio.currentTime = 0;
+          startAudio(activeAudio);
+        });
         return;
       }
     }
@@ -375,33 +433,44 @@ export default function Home() {
     const currIdx = currentSentenceIndexRef.current;
     const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
     const nextStep = getNextStep(currIdx, total, generatedSetsRef.current, repeatModeRef.current);
+    // After the last line: a longer silence, then the next roleplay, or this one again.
+    const wrapped = !nextStep || nextStep.index <= currIdx;
+    if (wrapped && repeatModeRef.current === 'all') {
+      afterSilence(ROLEPLAY_GAP, () => roleplayNavRef.current.go(1));
+      return;
+    }
 
-    if (!nextStep?.url) {
+    const nextUrl = nextStep?.url;
+    if (!nextStep || !nextUrl) {
       dispatch({ type: 'SET_PLAYING', payload: false });
       return;
     }
 
-    const nextPlayerKey = playerKey === 'A' ? 'B' : 'A';
-    activePlayerRef.current = nextPlayerKey;
-    const nextAudio = nextPlayerKey === 'A' ? audioRefA.current : audioRefB.current;
+    afterSilence(wrapped ? ROLEPLAY_GAP : gap, () => {
+      const nextPlayerKey = playerKey === 'A' ? 'B' : 'A';
+      activePlayerRef.current = nextPlayerKey;
+      const nextAudio = nextPlayerKey === 'A' ? audioRefA.current : audioRefB.current;
 
-    if (nextAudio) {
-      // What was preloaded can be out of date (repeat switched off mid-line, a voice added later).
-      if (nextAudio.getAttribute('src') !== nextStep.url) nextAudio.src = nextStep.url;
-      startAudio(nextAudio);
-    }
+      if (nextAudio) {
+        // What was preloaded can be out of date (repeat switched off mid-line, a voice added later).
+        if (nextAudio.getAttribute('src') !== nextUrl) nextAudio.src = nextUrl;
+        startAudio(nextAudio);
+      }
 
-    currentSentenceIndexRef.current = nextStep.index;
-    dispatch({ type: 'SET_CURRENT_INDEX', payload: nextStep.index });
+      currentSentenceIndexRef.current = nextStep.index;
+      dispatch({ type: 'SET_CURRENT_INDEX', payload: nextStep.index });
 
-    const nextNextStep = getNextStep(nextStep.index, total, generatedSetsRef.current, repeatModeRef.current);
-    preloadNextTrack(nextNextStep, playerKey);
-  }, [getNextStep, startAudio, preloadNextTrack, dispatch]);
+      const nextNextStep = getNextStep(nextStep.index, total, generatedSetsRef.current, repeatModeRef.current);
+      preloadNextTrack(nextNextStep, playerKey);
+    });
+  }, [getNextStep, startAudio, preloadNextTrack, dispatch, afterSilence]);
 
   // --- Navigation ---
   const handleNext = React.useCallback(() => {
     const next = getNextStep(currentSentenceIndex, totalSentences, generatedSetsRef.current, 'session');
-    if (next) playSentence(next.index);
+    // Past the last line when everything plays: the next roleplay.
+    if (next && repeatModeRef.current === 'all' && next.index <= currentSentenceIndex) roleplayNavRef.current.go(1);
+    else if (next) playSentence(next.index);
     else setToast({ message: '이 대본에는 음성이 없어요', type: 'error' });
   }, [currentSentenceIndex, totalSentences, getNextStep, playSentence]);
 
@@ -409,7 +478,13 @@ export default function Home() {
     const lineStart = activePlayerRef.current === 'Merged'
       ? audioTimeline.find(s => s.index === currentSentenceIndex)?.start ?? 0
       : 0;
+    clearPendingStart();
     const audio = activeElement();
+    // In the silence after a line: that line again.
+    if (audio && audio.ended) {
+      playSentence(currentSentenceIndex);
+      return;
+    }
     if (audio && audio.currentTime - lineStart > 2) {
       audio.currentTime = lineStart;
       return;
@@ -417,11 +492,13 @@ export default function Home() {
     for (let step = 1; step <= totalSentences; step++) {
       const index = (currentSentenceIndex - step + totalSentences * 2) % totalSentences;
       if (getUrlForIndex(index)) {
-        playSentence(index);
+        // Before the first line when everything plays: the previous roleplay.
+        if (repeatModeRef.current === 'all' && index >= currentSentenceIndex) roleplayNavRef.current.go(-1);
+        else playSentence(index);
         return;
       }
     }
-  }, [currentSentenceIndex, totalSentences, audioTimeline, getUrlForIndex, playSentence, activeElement]);
+  }, [currentSentenceIndex, totalSentences, audioTimeline, getUrlForIndex, playSentence, activeElement, clearPendingStart]);
 
   // --- Handlers Ref (for playSentence access in togglePlay) ---
   const handlersRef = useRef({ playSentence, handleNext });
@@ -455,7 +532,13 @@ export default function Home() {
   }, [dispatch]);
 
   // --- Study Modes ---
-  const toggleRepeat = () => dispatch({ type: 'TOGGLE_REPEAT_MODE' });
+  const toggleRepeat = () => {
+    const next = nextRepeatMode(repeatModeRef.current);
+    repeatModeRef.current = next;
+    dispatch({ type: 'SET_REPEAT_MODE', payload: next });
+    writeLocal('roleplay_repeat_mode', next);
+    setToast({ message: REPEAT_MODE_NOTICE[next], type: 'success' });
+  };
 
   const toggleDrill = () => {
     setDrillMode(on => !on);
@@ -496,10 +579,17 @@ export default function Home() {
   useKeyboardShortcuts({ togglePlay, handlePrev, handleNext, toggleRepeat, cycleAnalysis });
 
   // --- Media Session ---
-  useMediaSession(
-    { togglePlay, handlePrev, handleNext },
-    { currentSentenceIndex, generatedSets, isPlaying, activePlayerRef, mergedAudioRef }
-  );
+  // Lock screen and headset: no long press there, so ⏮⏭ move a whole roleplay when everything plays.
+  const playlistPos = playlistPosition(history, sessionId, hasVoice);
+  useMediaSession({
+    title: generatedSets.length > 0 ? sessionTitle(generatedSets[0].input) : '',
+    detail: [
+      playlistPos && `${playlistPos.position}/${playlistPos.count}번째 롤플레이`,
+      totalSentences > 0 && currentSentenceIndex >= 0 && `${currentSentenceIndex + 1}/${totalSentences}문장`,
+    ].filter(Boolean).join(' · '),
+    onPrev: () => (repeatModeRef.current === 'all' ? roleplayNavRef.current.go(-1) : handlePrev()),
+    onNext: () => (repeatModeRef.current === 'all' ? roleplayNavRef.current.go(1) : handleNext()),
+  });
 
   // --- Dual Audio Event Handlers ---
   useEffect(() => {
@@ -536,11 +626,14 @@ export default function Home() {
     const mAudio = mergedAudioRef.current;
     if (!mAudio) return;
 
-    // Sentence repeat: back to the start of the line. True when it went back.
+    // Sentence repeat: back to the start of the line, after most of the silence that follows it (room to say
+    // it aloud). With the screen off this is checked only about 4 times a second, so it goes back 0.3s before
+    // the next line could start. True when it went back.
     const loopLine = () => {
       if (repeatModeRef.current !== 'sentence' || mAudio.paused) return false;
       const line = audioTimeline.find(s => s.index === currentSentenceIndexRef.current);
-      if (!line || mAudio.currentTime < line.end - 0.03) return false;
+      const repeatAt = line ? line.end + Math.max(0, lineGapRef.current - 0.3) - 0.03 : 0;
+      if (!line || mAudio.currentTime < repeatAt) return false;
       mAudio.currentTime = line.start;
       return true;
     };
@@ -575,7 +668,10 @@ export default function Home() {
     };
 
     const handleEnded = () => {
-      if (repeatModeRef.current === 'session') {
+      // The file ends with the silence after the last line, so the next roleplay can start straight away.
+      if (repeatModeRef.current === 'all') {
+        roleplayNavRef.current.go(1);
+      } else if (repeatModeRef.current === 'session') {
         mAudio.currentTime = 0;
         mAudio.play().catch(console.error);
       } else if (repeatModeRef.current === 'sentence') {
@@ -620,6 +716,9 @@ export default function Home() {
       if (valid !== storedModel) writeLocal('gemini_model_type', valid);
     }
     setVoiceEngine(normalizeVoiceEngine(readLocal('roleplay_voice_engine')));
+    dispatch({ type: 'SET_REPEAT_MODE', payload: normalizeRepeatMode(readLocal('roleplay_repeat_mode')) });
+    dispatch({ type: 'SET_SPEED', payload: normalizeSpeed(readLocal('roleplay_playback_rate')) });
+    setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
     loadHistory();
     registerOfflineShell();
     requestPersistentStorage();
@@ -947,9 +1046,16 @@ export default function Home() {
   }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth]);
 
   // --- Session Management ---
-  const loadSession = (session: SavedSession) => {
+  /** `auto`: opened by listening on, not from the list. It plays at once and leaves the screen as it is. */
+  const loadSession = (session: SavedSession, { auto = false }: { auto?: boolean } = {}) => {
+    autoplayIdRef.current = null;
     // The script being made would end up with this one's voices, and this one with its.
     if (loading || voiceRetrying) {
+      if (auto) {
+        [audioRefA, audioRefB, mergedAudioRef].forEach(ref => ref.current?.pause());
+        dispatch({ type: 'SET_PLAYING', payload: false });
+        return;
+      }
       setToast({ message: `${loading ? '대본' : '음성'}을 만드는 중이에요. 끝난 뒤에 열어 주세요.`, type: 'error' });
       return;
     }
@@ -964,11 +1070,15 @@ export default function Home() {
     isGeneratingRef.current = false;
     setAnalysisNote('');
     setError(null);
-    setComposeOpen(false);
+    // Listening on must not pull the user out of the compose box or the list, nor change what they typed.
+    if (!auto) {
+      setComposeOpen(false);
+      setDraftLanguage(session.language as any);
+      setInput(session.input === 'Random' || session.input === 'Random Topic' ? '' : session.input || '');
+      setShowHistory(false);
+    }
     setGeneratedSets(sets);
     setLanguage(session.language as any);
-    setDraftLanguage(session.language as any);
-    setInput(session.input === 'Random' || session.input === 'Random Topic' ? '' : session.input || '');
     setVietnameseAccent(session.lastAccent || 'north');
     cleanupAudio();
 
@@ -986,8 +1096,88 @@ export default function Home() {
     const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
     dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
-    setShowHistory(false);
+    if (!auto) return;
+
+    // Made ahead while the last one played: the same player goes on with the new file, so the sound does not
+    // stop even with the screen off.
+    const prepared = preparedRef.current;
+    const merged = mergedAudioRef.current;
+    if (prepared && merged && prepared.id === session.id && prepared.key === sessionMergeKey(session, lineGapRef.current)) {
+      preparedRef.current = null;
+      audioRefA.current?.pause();
+      audioRefB.current?.pause();
+      mergedUrlRef.current = prepared.url;
+      mergedKeyRef.current = prepared.key;
+      merged.src = prepared.url;
+      activePlayerRef.current = 'Merged';
+      startAudio(merged);
+      setMergedAudioUrl(prepared.url);
+      setAudioTimeline(prepared.timeline);
+      setIsMergedMode(true);
+      const first = prepared.timeline[0]?.index ?? 0;
+      currentSentenceIndexRef.current = first;
+      dispatch({ type: 'PLAY_SENTENCE', payload: { index: first } });
+    } else {
+      // Not ready: it starts line by line as soon as its voices are in place (next effect below).
+      autoplayIdRef.current = session.id;
+    }
   };
+
+  useEffect(() => {
+    if (!autoplayIdRef.current || autoplayIdRef.current !== sessionId) return;
+    for (let i = 0; i < totalSentences; i++) {
+      if (getUrlForIndex(i)) {
+        autoplayIdRef.current = null;
+        playSentence(i);
+        return;
+      }
+    }
+  }, [sessionId, totalSentences, getUrlForIndex, playSentence]);
+
+  /** Opens the previous or next roleplay and plays it from the top. With no other one, this one starts again. */
+  const goToRoleplay = (step: 1 | -1) => {
+    clearPendingStart();
+    const target = neighborRoleplay(historyRef.current, generatedSetsRef.current[0]?.id, step, hasVoice);
+    if (target) {
+      loadSession(target, { auto: true });
+      return;
+    }
+    for (let i = 0; i < totalSentences; i++) {
+      if (getUrlForIndex(i)) {
+        playSentence(i);
+        return;
+      }
+    }
+  };
+  useEffect(() => { roleplayNavRef.current.go = goToRoleplay; });
+
+  // While one roleplay plays, the next one's file is made, so the switch needs no work with the screen off.
+  useEffect(() => {
+    if (repeatMode !== 'all' || !isPlaying || loading) return;
+    const target = neighborRoleplay(history, sessionId, 1, hasVoice);
+    if (!target) return;
+    const voices = sessionAudio(target);
+    const indices = Object.keys(voices).map(Number).sort((a, b) => a - b);
+    // One with some voices missing is not merged on opening either; it plays line by line.
+    if (indices.length !== lineCount(target)) return;
+    const key = sessionMergeKey(target, lineGap);
+    if (preparedRef.current?.key === key || preparingRef.current === key) return;
+    preparingRef.current = key;
+    mergeAudioToWav(indices.map(i => voices[i]), { gap: lineGap, tail: ROLEPLAY_GAP })
+      .then(({ blob, timeline }) => {
+        if (preparingRef.current !== key) return;
+        preparingRef.current = null;
+        if (preparedRef.current) URL.revokeObjectURL(preparedRef.current.url);
+        preparedRef.current = {
+          id: target.id, key, url: URL.createObjectURL(blob),
+          timeline: timeline.map((s, i) => ({ ...s, index: indices[i] })),
+        };
+      })
+      .catch(e => {
+        console.warn('Could not prepare the next roleplay', e);
+        if (preparingRef.current === key) preparingRef.current = null;
+      });
+  }, [repeatMode, isPlaying, loading, history, sessionId, lineGap]);
 
   const deleteHistoryItem = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
@@ -1019,6 +1209,11 @@ export default function Home() {
   const handleModelChange = (model: string) => {
     setModelType(model);
     writeLocal('gemini_model_type', model);
+  };
+
+  const handleLineGapChange = (gap: LineGap) => {
+    setLineGap(gap);
+    writeLocal('roleplay_line_gap', String(gap));
   };
 
   const handleVoiceEngineChange = (engine: VoiceEngine) => {
@@ -1152,7 +1347,6 @@ export default function Home() {
       <audio ref={audioRefB} className="hidden" preload="auto" playsInline />
       <audio
         ref={mergedAudioRef}
-        src={mergedAudioUrl || undefined}
         className="hidden"
         preload="auto"
         playsInline
@@ -1173,7 +1367,13 @@ export default function Home() {
           onTogglePlay={togglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
-          onSpeedChange={(speed) => { dispatch({ type: 'SET_SPEED', payload: speed }); setShowSpeedPopup(false); }}
+          onPrevRoleplay={() => roleplayNavRef.current.go(-1)}
+          onNextRoleplay={() => roleplayNavRef.current.go(1)}
+          onSpeedChange={(speed) => {
+            dispatch({ type: 'SET_SPEED', payload: speed });
+            writeLocal('roleplay_playback_rate', String(speed));
+            setShowSpeedPopup(false);
+          }}
           onRepeatModeToggle={toggleRepeat}
           onCycleAnalysis={cycleAnalysis}
           onToggleSpeedPopup={() => setShowSpeedPopup(!showSpeedPopup)}
@@ -1185,10 +1385,12 @@ export default function Home() {
           apiKey={apiKey}
           modelType={modelType}
           voiceEngine={voiceEngine}
+          lineGap={lineGap}
           theme={theme}
           onApiKeyChange={handleApiKeyChange}
           onModelChange={handleModelChange}
           onVoiceEngineChange={handleVoiceEngineChange}
+          onLineGapChange={handleLineGapChange}
           onThemeChange={setTheme}
           onClose={() => setShowAdvanced(false)}
         />

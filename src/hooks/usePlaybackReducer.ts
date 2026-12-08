@@ -1,11 +1,12 @@
 import { useReducer } from 'react';
+import { DEFAULT_REPEAT_MODE, RepeatMode, nextRepeatMode } from '../utils/playlist';
 
 export interface PlaybackState {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
   playbackSpeed: number;
-  repeatMode: 'sentence' | 'session';
+  repeatMode: RepeatMode;
   currentSentenceIndex: number;
   totalSentences: number;
   isGapActive: boolean;
@@ -17,7 +18,7 @@ export type PlaybackAction =
   | { type: 'SET_DURATION'; payload: number }
   | { type: 'SET_SPEED'; payload: number }
   | { type: 'TOGGLE_REPEAT_MODE' }
-  | { type: 'SET_REPEAT_MODE'; payload: 'sentence' | 'session' }
+  | { type: 'SET_REPEAT_MODE'; payload: RepeatMode }
   | { type: 'SET_CURRENT_INDEX'; payload: number }
   | { type: 'SET_TOTAL_SENTENCES'; payload: number }
   | { type: 'SET_GAP_ACTIVE'; payload: boolean }
@@ -29,7 +30,7 @@ const initialState: PlaybackState = {
   currentTime: 0,
   duration: 0,
   playbackSpeed: 1.0,
-  repeatMode: 'session',
+  repeatMode: DEFAULT_REPEAT_MODE,
   currentSentenceIndex: -1,
   totalSentences: 0,
   isGapActive: false,
@@ -46,7 +47,7 @@ function playbackReducer(state: PlaybackState, action: PlaybackAction): Playback
     case 'SET_SPEED':
       return { ...state, playbackSpeed: action.payload };
     case 'TOGGLE_REPEAT_MODE':
-      return { ...state, repeatMode: state.repeatMode === 'sentence' ? 'session' : 'sentence' };
+      return { ...state, repeatMode: nextRepeatMode(state.repeatMode) };
     case 'SET_REPEAT_MODE':
       return { ...state, repeatMode: action.payload };
     case 'SET_CURRENT_INDEX':
