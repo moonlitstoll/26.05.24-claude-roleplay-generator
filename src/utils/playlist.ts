@@ -52,9 +52,14 @@ interface PlayableSession<A> {
 const isSouth = (s: Pick<PlayableSession<unknown>, 'language' | 'lastAccent'>) =>
   s.language === 'Vietnamese' && (s.lastAccent || 'north') === 'south';
 
-/** The voices a saved roleplay plays with: the accent it was last opened with, as opening it does. */
+/**
+ * The voices a saved roleplay plays with: the accent it was voiced in, and the other accent's voice for a line
+ * that has none in it, as opening it does.
+ */
 export function sessionAudio<A>(s: PlayableSession<A>): Record<number, A> {
-  return (isSouth(s) ? s.audioMapSouth : s.audioMap) ?? {};
+  const north = s.audioMap ?? {};
+  const south = s.audioMapSouth ?? {};
+  return isSouth(s) ? { ...north, ...south } : { ...south, ...north };
 }
 
 export const lineCount = (s: Pick<PlayableSession<unknown>, 'sets'>) =>

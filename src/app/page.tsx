@@ -9,7 +9,7 @@ import { DEFAULT_MODEL, resolveModel } from '../constants/models';
 import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, RetryInfo, userMessage } from '../utils/apiRetry';
 import { readLocal, writeLocal } from '../utils/safeStorage';
 import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStorage } from '../utils/offline';
-import { VoiceEngine, normalizeVoiceEngine } from '../constants/voices';
+import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { sessionTitle } from '../utils/sessionTitle';
 import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
@@ -77,7 +77,10 @@ export default function Home() {
   const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>('free');
   const [turnCount, setTurnCount] = useState(3);
   const [mode, setMode] = useState<'roleplay' | 'analysis'>('roleplay');
+  // The accent the script on screen was voiced in (saved with it); new scripts take voiceRegion.
   const [vietnameseAccent, setVietnameseAccent] = useState<'north' | 'south'>('south');
+  // Settings: accent of the paid Vietnamese voices.
+  const [voiceRegion, setVoiceRegion] = useState<VoiceRegion>('north');
 
   // --- Loading State ---
   const [loading, setLoading] = useState(false);
@@ -312,7 +315,7 @@ export default function Home() {
     const hasAudio = Object.keys(audioUrls).length > 0 || Object.keys(audioUrlsSouth).length > 0;
     if (!loading && !audioLoading && generatedSets.length > 0 && hasAudio) {
       const south = language === 'Vietnamese' && vietnameseAccent === 'south';
-      const activeUrls = south ? audioUrlsSouth : audioUrls;
+      const activeUrls = south ? { ...audioUrls, ...audioUrlsSouth } : { ...audioUrlsSouth, ...audioUrls };
       const count = Object.keys(activeUrls).length;
       if (count === totalSentences && totalSentences > 0) {
         // Not again for the same file, e.g. one made ahead for listening on, or after each analysis update.
@@ -328,7 +331,7 @@ export default function Home() {
     if (language === 'Vietnamese' && vietnameseAccent === 'south') {
       return audioUrlsSouth[index] || audioUrls[index];
     }
-    return audioUrls[index];
+    return audioUrls[index] || audioUrlsSouth[index];
   }, [language, vietnameseAccent, audioUrls, audioUrlsSouth]);
 
   const getNextStep = React.useCallback((currentIdx: number, total: number, _sets: GeneratedSet[], mode: RepeatMode) => {
@@ -748,6 +751,7 @@ export default function Home() {
       if (valid !== storedModel) writeLocal('gemini_model_type', valid);
     }
     setVoiceEngine(normalizeVoiceEngine(readLocal('roleplay_voice_engine')));
+    setVoiceRegion(normalizeVoiceRegion(readLocal('roleplay_voice_region')));
     dispatch({ type: 'SET_REPEAT_MODE', payload: normalizeRepeatMode(readLocal('roleplay_repeat_mode')) });
     dispatch({ type: 'SET_SPEED', payload: normalizeSpeed(readLocal('roleplay_playback_rate')) });
     setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
@@ -787,17 +791,19 @@ export default function Home() {
 
   // --- Generation ---
   /** Voices for `lines`, several requests side by side. Lines that got no voice at all stay without one. */
-  const generateVoices = async (lines: VoiceLine[], lang: 'Vietnamese' | 'English', isStale: () => boolean) => {
+  const generateVoices = async (
+    lines: VoiceLine[], lang: 'Vietnamese' | 'English', isStale: () => boolean, region: 'north' | 'south',
+  ) => {
     // Every speaker of the script, so a later request for a few lines picks the same voices.
     const speakers: Record<string, { gender?: Gender }> = {};
     for (const l of [...voiceLines(generatedSetsRef.current[0]?.script ?? []), ...lines]) speakers[l.speaker] = { gender: l.gender };
-    const updateMap = lang === 'Vietnamese' && vietnameseAccent === 'south' ? setAudioUrlsSouth : setAudioUrls;
+    const updateMap = lang === 'Vietnamese' && region === 'south' ? setAudioUrlsSouth : setAudioUrls;
 
     const request = async (batch: VoiceLine[]) => {
       try {
         const data = await postJsonWithRetry<VoiceResponse>(
           '/api/generate-audio',
-          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, apiKey },
+          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, region, apiKey },
           { retries: 1, isCancelled: isStale },
         );
         if (isStale()) return;
@@ -841,6 +847,8 @@ export default function Home() {
       voiceLines(set.script).filter(l => wanted.has(l.idx)),
       language,
       () => generatedSetsRef.current[0]?.id !== set.id,
+      // The script keeps the accent it was made in.
+      vietnameseAccent,
     );
     setVoiceRetrying(false);
   };
@@ -1027,7 +1035,10 @@ export default function Home() {
 
       setProgress('음성 만드는 중…');
 
-      await generateVoices(voiceLines(scriptWithIndices), lang, () => activeSetIdRef.current !== setId);
+      // Paid Vietnamese voices read in the chosen accent; the free ones have a fixed accent and stay under north.
+      const region = voiceEngine === 'gemini' && lang === 'Vietnamese' ? voiceRegion : 'north';
+      setVietnameseAccent(region);
+      await generateVoices(voiceLines(scriptWithIndices), lang, () => activeSetIdRef.current !== setId, region);
 
       setAudioLoading(false);
       setProgress('');
@@ -1151,17 +1162,15 @@ export default function Home() {
     setVietnameseAccent(session.lastAccent || 'north');
     cleanupAudio();
 
-    if (session.audioMap) {
-      const restoreMap = (blobMap: { [key: number]: Blob }) => {
-        const urlMap: AudioMap = {};
-        for (const [k, blob] of Object.entries(blobMap)) {
-          urlMap[Number(k)] = URL.createObjectURL(blob);
-        }
-        return urlMap;
-      };
-      setAudioUrls(restoreMap(session.audioMap));
-      if (session.audioMapSouth) setAudioUrlsSouth(restoreMap(session.audioMapSouth));
-    }
+    const restoreMap = (blobMap: { [key: number]: Blob }) => {
+      const urlMap: AudioMap = {};
+      for (const [k, blob] of Object.entries(blobMap)) {
+        urlMap[Number(k)] = URL.createObjectURL(blob);
+      }
+      return urlMap;
+    };
+    if (session.audioMap) setAudioUrls(restoreMap(session.audioMap));
+    if (session.audioMapSouth) setAudioUrlsSouth(restoreMap(session.audioMapSouth));
     const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
     dispatch({ type: 'SET_CURRENT_INDEX', payload: auto ? 0 : startAt });
@@ -1330,6 +1339,11 @@ export default function Home() {
     onNextRoleplay: () => roleplayNavRef.current.go(1),
     onRepeatModeToggle: toggleRepeat,
     onCycleAnalysis: cycleAnalysis,
+  };
+
+  const handleVoiceRegionChange = (region: VoiceRegion) => {
+    setVoiceRegion(region);
+    writeLocal('roleplay_voice_region', region);
   };
 
   const handleVoiceEngineChange = (engine: VoiceEngine) => {
@@ -1517,6 +1531,7 @@ export default function Home() {
           apiKey={apiKey}
           modelType={modelType}
           voiceEngine={voiceEngine}
+          voiceRegion={voiceRegion}
           lineGap={lineGap}
           floatSide={floatSide}
           floatTop={floatTop}
@@ -1525,6 +1540,7 @@ export default function Home() {
           onApiKeyChange={handleApiKeyChange}
           onModelChange={handleModelChange}
           onVoiceEngineChange={handleVoiceEngineChange}
+          onVoiceRegionChange={handleVoiceRegionChange}
           onLineGapChange={handleLineGapChange}
           onFloatSideChange={handleFloatSideChange}
           onFloatTopChange={handleFloatTopChange}

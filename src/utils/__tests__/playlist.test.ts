@@ -75,13 +75,15 @@ describe('stored settings', () => {
 
 describe('voices of a saved roleplay', () => {
   const base = { id: 'x', sets: [{ script: [1, 2, 3] }], audioMap: { 0: 'n0', 1: 'n1', 2: 'n2' }, audioMapSouth: { 0: 's0' } };
-  it('plays the accent it was last opened with', () => {
-    expect(sessionAudio({ ...base, language: 'Vietnamese', lastAccent: 'south' as const })).toEqual({ 0: 's0' });
+  it('plays the accent it was voiced in, and the other accent where a line has none', () => {
+    expect(sessionAudio({ ...base, language: 'Vietnamese', lastAccent: 'south' as const })).toEqual({ 0: 's0', 1: 'n1', 2: 'n2' });
     expect(sessionAudio({ ...base, language: 'Vietnamese' })).toEqual(base.audioMap);
     expect(sessionAudio({ ...base, language: 'English', lastAccent: 'south' as const })).toEqual(base.audioMap);
+    // Voiced in the South only: still plays when opened as North.
+    expect(sessionAudio({ ...base, language: 'Vietnamese', audioMap: {} })).toEqual({ 0: 's0' });
   });
   it('a roleplay without voices cannot play', () => {
-    expect(hasVoice({ ...base, language: 'Vietnamese', audioMap: {} })).toBe(false);
+    expect(hasVoice({ ...base, language: 'Vietnamese', audioMap: {}, audioMapSouth: {} })).toBe(false);
   });
   it('a merge made ahead has the same name as the one made on opening', () => {
     expect(sessionMergeKey({ ...base, language: 'Vietnamese' }, 0.5)).toBe(mergeKey('x', false, 3, 0.5));

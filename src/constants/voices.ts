@@ -9,4 +9,10 @@ export const VOICE_ENGINE_HINT: Record<VoiceEngine, string> = {
   gemini: '요금이 나가요(30초 대본에 약 6원). 새로 만들 때만 나가고, 다시 듣기는 공짜예요.',
 };
 
+/** Accent of the paid Vietnamese voices (2026-12-08). North unless South was picked. */
+export const VOICE_REGIONS = ['north', 'south'] as const;
+export type VoiceRegion = typeof VOICE_REGIONS[number];
+export const VOICE_REGION_LABEL: Record<VoiceRegion, string> = { north: '북부(하노이)', south: '남부(사이공)' };
+export const normalizeVoiceRegion = (value: unknown): VoiceRegion => (value === 'south' ? 'south' : 'north');
+
 export const normalizeVoiceEngine = (value: unknown): VoiceEngine => (value === 'gemini' ? 'gemini' : 'free');

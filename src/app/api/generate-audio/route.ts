@@ -22,6 +22,8 @@ const AudioRequestSchema = z.object({
   }).nullish()).nullish(),
   language: z.enum(['Vietnamese', 'English']).default('Vietnamese'),
   engine: z.enum(VOICE_ENGINES).default('free'),
+  // Vietnamese read by the paid voice: a Hà Nội or Sài Gòn accent. Free voices have a fixed one.
+  region: z.enum(['north', 'south']).default('north'),
   apiKey: z.string().optional().default(''),
 });
 
@@ -35,7 +37,7 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    const { segments, speakers, language, engine } = parsed.data;
+    const { segments, speakers, language, engine, region } = parsed.data;
     const apiKey = process.env.GEMINI_API_KEY || parsed.data.apiKey;
     const voices = pickVoices(speakers ?? {});
 
@@ -44,19 +46,19 @@ export async function POST(req: NextRequest) {
       const voice = voices[speaker] ?? DEFAULT_VOICE;
       // The paid service is only ever used when it was chosen. Each next one is tried only if the one before failed.
       const readers = [
-        ...(engine === 'gemini' && apiKey ? [{ spare: false, read: () => speakGemini(line, language, voice, apiKey) }] : []),
+        ...(engine === 'gemini' && apiKey ? [{ spare: false, read: () => speakGemini(line, language, voice, apiKey, region) }] : []),
         { spare: false, read: () => speakFree(line, language, voice) },
         { spare: true, read: () => speakSpare(line, language) },
       ];
       for (const { spare, read } of readers) {
         try {
           const audio = await read();
-          return { idx, audioContent: audio.data, mime: audio.mime, spare };
+          return { idx, audioContent: audio.data, mime: audio.mime, spare, regional: 'regional' in audio ? audio.regional : false };
         } catch (error) {
           console.error(`[Audio] line ${idx} (${engine}):`, error instanceof Error ? error.message : error);
         }
       }
-      return { idx, audioContent: '', mime: '', spare: true };
+      return { idx, audioContent: '', mime: '', spare: true, regional: false };
     };
 
     const queue = [...segments];

@@ -4,7 +4,9 @@ import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Settings, X } from 'lucide-react';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { MODELS } from '../constants/models';
-import { VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VoiceEngine } from '../constants/voices';
+import {
+  VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VOICE_REGIONS, VOICE_REGION_LABEL, VoiceEngine, VoiceRegion,
+} from '../constants/voices';
 import { ThemePref, THEME_OPTIONS } from '../utils/theme';
 import { isOfflineReady, offlineSupported } from '../utils/offline';
 import { LINE_GAPS, LINE_GAP_LABEL, LineGap } from '../utils/playlist';
@@ -17,6 +19,7 @@ interface AdvancedSettingsProps {
   apiKey: string;
   modelType: string;
   voiceEngine: VoiceEngine;
+  voiceRegion: VoiceRegion;
   lineGap: LineGap;
   floatSide: FloatSide;
   floatTop: number;
@@ -25,6 +28,7 @@ interface AdvancedSettingsProps {
   onApiKeyChange: (key: string) => void;
   onModelChange: (model: string) => void;
   onVoiceEngineChange: (engine: VoiceEngine) => void;
+  onVoiceRegionChange: (region: VoiceRegion) => void;
   onLineGapChange: (gap: LineGap) => void;
   onFloatSideChange: (side: FloatSide) => void;
   onFloatTopChange: (pct: number) => void;
@@ -69,8 +73,8 @@ function FloatPreview({ side, topPct, alphaPct }: { side: FloatSide; topPct: num
 }
 
 export default function AdvancedSettings({
-  apiKey, modelType, voiceEngine, lineGap, floatSide, floatTop, floatAlpha, theme,
-  onApiKeyChange, onModelChange, onVoiceEngineChange, onLineGapChange, onFloatSideChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
+  apiKey, modelType, voiceEngine, voiceRegion, lineGap, floatSide, floatTop, floatAlpha, theme,
+  onApiKeyChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onLineGapChange, onFloatSideChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   useBackLayer(true, onClose, { modal: true });
   const [offlineReady, setOfflineReady] = useState(false);
@@ -138,6 +142,27 @@ export default function AdvancedSettings({
             </div>
             <p className={HINT}>{VOICE_ENGINE_HINT[voiceEngine]} 다음에 만드는 대본부터 바뀌어요.</p>
           </div>
+
+          {voiceEngine === 'gemini' && (
+            <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
+              <span className={LABEL}>발음 지역</span>
+              <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                {VOICE_REGIONS.map(region => (
+                  <button
+                    key={region}
+                    onClick={() => onVoiceRegionChange(region)}
+                    aria-pressed={voiceRegion === region}
+                    className={`flex-1 py-2 text-sm font-bold transition-colors ${voiceRegion === region
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
+                  >
+                    {VOICE_REGION_LABEL[region]}
+                  </button>
+                ))}
+              </div>
+              <p className={HINT}>베트남어 대본에만 적용돼요. 다음에 만드는 대본부터 이 말투로 읽고, 이미 만든 대본은 만들 때 말투 그대로예요.</p>
+            </div>
+          )}
 
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
             <span className={LABEL}>문장 사이 쉼</span>
