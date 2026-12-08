@@ -1,5 +1,6 @@
 // Listening on the move: what plays after what. Every caller (the end of a script, the ⏮⏭ buttons,
 // the lock screen) goes through these functions, so they cannot disagree about the order.
+import { RATE_MAX, RATE_MIN, clampRate } from './playbackRates';
 
 /** all = every saved roleplay one after another; session = this roleplay only; sentence = this line only. */
 export type RepeatMode = 'all' | 'session' | 'sentence';
@@ -32,11 +33,10 @@ export const normalizeLineGap = (value: string | null | undefined): LineGap => {
 /** Silence after the last line, so a change of roleplay can be heard. */
 export const ROLEPLAY_GAP = 2;
 
-export const SPEED_MIN = 0.5;
-export const SPEED_MAX = 2.0;
+/** A saved speed: kept if it is within the range of the speed picker, else 1x. */
 export const normalizeSpeed = (value: string | null | undefined): number => {
   const n = Number(value);
-  return value && Number.isFinite(n) && n >= SPEED_MIN && n <= SPEED_MAX ? Math.round(n * 10) / 10 : 1.0;
+  return value && Number.isFinite(n) && n >= RATE_MIN && n <= RATE_MAX ? clampRate(n) : 1.0;
 };
 
 interface PlayableSession<A> {

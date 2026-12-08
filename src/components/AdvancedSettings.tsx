@@ -72,7 +72,7 @@ export default function AdvancedSettings({
   apiKey, modelType, voiceEngine, lineGap, floatSide, floatTop, floatAlpha, theme,
   onApiKeyChange, onModelChange, onVoiceEngineChange, onLineGapChange, onFloatSideChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
-  useBackLayer(true, onClose);
+  useBackLayer(true, onClose, { modal: true });
   const [offlineReady, setOfflineReady] = useState(false);
   useEffect(() => {
     let active = true;

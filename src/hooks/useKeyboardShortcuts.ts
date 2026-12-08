@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { hasOpenModal } from './useBackLayer';
 
 interface KeyboardHandlers {
   togglePlay: () => void;
@@ -19,7 +20,9 @@ export function useKeyboardShortcuts(handlers: KeyboardHandlers) {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      // A dialog (settings, list, confirm) is open: the keys belong to it, not to the page behind.
+      if (hasOpenModal()) return;
       const target = e.target as HTMLElement;
       const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable || target.closest('[contenteditable="true"]');
       if (isInput) return;
@@ -29,6 +32,13 @@ export function useKeyboardShortcuts(handlers: KeyboardHandlers) {
 
       const key = e.key;
       const code = e.code;
+
+      // A held key repeats; play/pause, the repeat mode and the view would flip back and forth.
+      // (Holding ← → still steps through lines.)
+      if (e.repeat && (key === ' ' || code === 'Space' || key === 'Enter' || code === 'Enter' || code === 'KeyB' || key.toLowerCase() === 'b')) {
+        e.preventDefault();
+        return;
+      }
 
       if (key === ' ' || code === 'Space') {
         e.preventDefault();

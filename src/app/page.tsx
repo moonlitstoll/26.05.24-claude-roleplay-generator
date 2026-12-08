@@ -12,6 +12,7 @@ import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStor
 import { VoiceEngine, normalizeVoiceEngine } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { sessionTitle } from '../utils/sessionTitle';
+import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
 import {
   DEFAULT_LINE_GAP, LineGap, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
   nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistPosition, sessionAudio, sessionMergeKey,
@@ -83,6 +84,22 @@ export default function Home() {
   const [audioLoading, setAudioLoading] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // The error line offers [다시 시도] when making the script failed for a reason another try can fix.
+  const [errorRetry, setErrorRetry] = useState(false);
+  const showError = (text: string | null, retry = false) => {
+    setError(text);
+    setErrorRetry(retry);
+  };
+  // A new script that could not be saved: a line with [다시 저장] stays until it is saved or closed.
+  const [unsavedId, setUnsavedId] = useState<string | null>(null);
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  // X hides the red line only; the script is still kept from moving on by itself until it is saved.
+  // Holds the id whose line was closed, so a different unsaved script shows its line again.
+  const [unsavedLineClosedId, setUnsavedLineClosedId] = useState<string | null>(null);
+  const unsavedIdRef = useRef(unsavedId);
+  // [다시 저장] was pressed: its result is reported (a save that runs on its own fails quietly behind the line).
+  const manualSaveRef = useRef(false);
+  useEffect(() => { unsavedIdRef.current = unsavedId; }, [unsavedId]);
   const [analysisNote, setAnalysisNote] = useState('');
   // Lines that got the one-voice spare reader, and whether the voice notice was closed or is being retried.
   const [spareLines, setSpareLines] = useState<number[]>([]);
@@ -176,7 +193,7 @@ export default function Home() {
   const lineGapRef = useRef(lineGap);
   const historyRef = useRef<SavedSession[]>([]);
   // Set further down, once the roleplay can be opened; the buttons and the end of a roleplay call it from here.
-  const roleplayNavRef = useRef<{ go: (step: 1 | -1) => void }>({ go: () => {} });
+  const roleplayNavRef = useRef<{ go: (step: 1 | -1, onItsOwn?: boolean) => void }>({ go: () => {} });
 
   useEffect(() => {
     generatedSetsRef.current = generatedSets;
@@ -446,7 +463,7 @@ export default function Home() {
     // After the last line: a longer silence, then the next roleplay, or this one again.
     const wrapped = !nextStep || nextStep.index <= currIdx;
     if (wrapped && repeatModeRef.current === 'all') {
-      afterSilence(ROLEPLAY_GAP, () => roleplayNavRef.current.go(1));
+      afterSilence(ROLEPLAY_GAP, () => roleplayNavRef.current.go(1, true));
       return;
     }
 
@@ -479,7 +496,8 @@ export default function Home() {
   const handleNext = React.useCallback(() => {
     const next = getNextStep(currentSentenceIndex, totalSentences, generatedSetsRef.current, 'session');
     // Past the last line when everything plays: the next roleplay.
-    if (next && repeatModeRef.current === 'all' && next.index <= currentSentenceIndex) roleplayNavRef.current.go(1);
+    // (Treated like the end of the roleplay: a short press means "next line", so an unsaved script is not left.)
+    if (next && repeatModeRef.current === 'all' && next.index <= currentSentenceIndex) roleplayNavRef.current.go(1, true);
     else if (next) playSentence(next.index);
     else setToast({ message: '이 대본에는 음성이 없어요', type: 'error' });
   }, [currentSentenceIndex, totalSentences, getNextStep, playSentence]);
@@ -503,7 +521,7 @@ export default function Home() {
       const index = (currentSentenceIndex - step + totalSentences * 2) % totalSentences;
       if (getUrlForIndex(index)) {
         // Before the first line when everything plays: the previous roleplay.
-        if (repeatModeRef.current === 'all' && index >= currentSentenceIndex) roleplayNavRef.current.go(-1);
+        if (repeatModeRef.current === 'all' && index >= currentSentenceIndex) roleplayNavRef.current.go(-1, true);
         else playSentence(index);
         return;
       }
@@ -680,7 +698,7 @@ export default function Home() {
     const handleEnded = () => {
       // The file ends with the silence after the last line, so the next roleplay can start straight away.
       if (repeatModeRef.current === 'all') {
-        roleplayNavRef.current.go(1);
+        roleplayNavRef.current.go(1, true);
       } else if (repeatModeRef.current === 'session') {
         mAudio.currentTime = 0;
         mAudio.play().catch(console.error);
@@ -732,7 +750,22 @@ export default function Home() {
     setFloatSide(normalizeFloatSide(readLocal('roleplay_float_side')));
     setFloatTop(clampFloatTop(readLocal('roleplay_float_top')));
     setFloatAlpha(clampFloatAlpha(readLocal('roleplay_float_alpha')));
-    loadHistory();
+    // Open where the user was listening when the app was closed (paused: a page may not start sound by itself).
+    // Not if the user already started something while the list was loading (typing a topic, settings).
+    // Tracked here: the browser's own flag (userActivation.hasBeenActive) can be on from the start.
+    let touched = false;
+    const markTouched = () => { touched = true; };
+    window.addEventListener('pointerdown', markTouched, { capture: true, once: true });
+    window.addEventListener('keydown', markTouched, { capture: true, once: true });
+    loadHistory().then(sessions => {
+      window.removeEventListener('pointerdown', markTouched, { capture: true });
+      window.removeEventListener('keydown', markTouched, { capture: true });
+      const pos = decodeLastPosition(readLocal(LAST_POS_KEY));
+      const session = pos && sessions.find(s => s.id === pos.id);
+      if (!pos || !session || generatedSetsRef.current.length > 0 || isGeneratingRef.current) return;
+      if (touched) return;
+      loadSessionRef.current(session, { startAt: resumeIndex(pos, lineCount(session)) });
+    });
     registerOfflineShell();
     requestPersistentStorage();
   }, []);
@@ -743,8 +776,9 @@ export default function Home() {
   };
 
   const loadHistory = async () => {
-    const sessions = await getSessions();
-    setHistory(sessions.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()));
+    const sessions = (await getSessions()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    setHistory(sessions);
+    return sessions;
   };
 
   // --- Generation ---
@@ -852,7 +886,7 @@ export default function Home() {
       } catch (e) {
         console.error('[Analysis] batch failed:', batch, e);
         // Errors that a retry cannot fix (bad key, bad request) are worth showing right away.
-        if (!isStale() && e instanceof ApiError && !e.retryable) setError(userMessage(e));
+        if (!isStale() && e instanceof ApiError && !e.retryable) showError(userMessage(e));
         return batch;
       }
     };
@@ -901,7 +935,7 @@ export default function Home() {
       .filter(l => l.analysisStatus === 'failed' && l.segmentIndex != null)
       .map(l => l.segmentIndex as number);
     activeSetIdRef.current = set.id;
-    setError(null);
+    showError(null);
     patchScriptLines(set.id, l => (l.analysisStatus === 'failed' ? { ...l, analysisStatus: 'pending' } : l));
     runAnalysis(set.id, set.script, targets, languageRef.current);
   };
@@ -938,9 +972,10 @@ export default function Home() {
     setProgress('준비 중…');
     cleanupAudio();
     setGeneratedSets([]);
+    setUnsavedId(null);
     dispatch({ type: 'SET_CURRENT_INDEX', payload: -1 });
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: 0 });
-    setError(null);
+    showError(null);
     setAnalysisNote('');
     activeSetIdRef.current = null;
     isGeneratingRef.current = true;
@@ -997,7 +1032,9 @@ export default function Home() {
     } catch (error: any) {
       console.error(error);
       isGeneratingRef.current = false;
-      setError(userMessage(error));
+      const message = userMessage(error);
+      // A bad key or a bad request fails the same way again; anything else is worth one more try.
+      showError(message, message !== API_KEY_MESSAGE && !(error instanceof ApiError && error.reason === 'bad_request'));
     } finally {
       setLoading(false);
       setAudioLoading(false);
@@ -1038,8 +1075,14 @@ export default function Home() {
           audioMapSouth: southMap,
           lastAccent: vietnameseAccent
         };
-        if (deletedIdsRef.current.has(savingId)) return;
+        if (deletedIdsRef.current.has(savingId)) {
+          manualSaveRef.current = false;
+          setUnsavedId(prev => (prev === savingId ? null : prev));
+          return;
+        }
         await saveSession(session);
+        manualSaveRef.current = false;
+        setUnsavedId(prev => (prev === savingId ? null : prev));
         loadHistory();
       };
       // Analysis batches update the script several times in a row; save the snapshots in order.
@@ -1047,8 +1090,15 @@ export default function Home() {
         console.error('Auto-save failed:', e);
         // After switching scripts the old audio links are gone on purpose; that is not a failure to report.
         if (generatedSetsRef.current[0]?.id === savingId) {
-          setToast({ message: '대본을 저장하지 못했어요. 저장 공간을 확인해 주세요.', type: 'error' });
+          // [다시 저장] failed again (often a full storage): say so, or the button seems dead.
+          if (manualSaveRef.current && unsavedIdRef.current === savingId) {
+            setToast({ message: '아직 저장하지 못했어요. 저장된 대본을 몇 개 지운 뒤 다시 눌러 주세요.', type: 'error' });
+          }
+          setUnsavedId(savingId);
+          // A save the user asked for shows the line again; a quiet one keeps it hidden if it was closed.
+          if (manualSaveRef.current) setUnsavedLineClosedId(null);
         }
+        manualSaveRef.current = false;
       });
 
       if (isGeneratingRef.current && !loading && !audioLoading) {
@@ -1056,11 +1106,12 @@ export default function Home() {
         if (getUrlForIndex(0)) playSentence(0);
       }
     }
-  }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth]);
+  }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth, saveAttempt]);
 
   // --- Session Management ---
   /** `auto`: opened by listening on, not from the list. It plays at once and leaves the screen as it is. */
-  const loadSession = (session: SavedSession, { auto = false }: { auto?: boolean } = {}) => {
+  /** `startAt`: the line to open at (where the user was listening when the app was closed). */
+  const loadSession = (session: SavedSession, { auto = false, startAt = 0 }: { auto?: boolean; startAt?: number } = {}) => {
     autoplayIdRef.current = null;
     // The script being made would end up with this one's voices, and this one with its.
     if (loading || voiceRetrying) {
@@ -1080,9 +1131,10 @@ export default function Home() {
     }));
     activeSetIdRef.current = sets[0]?.id ?? null;
     openedSetsRef.current = sets;
+    setUnsavedId(null);
     isGeneratingRef.current = false;
     setAnalysisNote('');
-    setError(null);
+    showError(null);
     // Listening on must not pull the user out of the compose box or the list, nor change what they typed.
     if (!auto) {
       setComposeOpen(false);
@@ -1108,7 +1160,7 @@ export default function Home() {
     }
     const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
-    dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
+    dispatch({ type: 'SET_CURRENT_INDEX', payload: auto ? 0 : startAt });
     if (!auto) return;
 
     // Made ahead while the last one played: the same player goes on with the new file, so the sound does not
@@ -1136,6 +1188,16 @@ export default function Home() {
     }
   };
 
+  // The start-up code runs once, so it reaches loadSession through a ref that always holds the latest one.
+  const loadSessionRef = useRef(loadSession);
+  useEffect(() => { loadSessionRef.current = loadSession; });
+
+  // Remember where the user is listening (also while listening on through other roleplays).
+  useEffect(() => {
+    const value = encodeLastPosition(sessionId, currentSentenceIndex);
+    if (value) writeLocal(LAST_POS_KEY, value);
+  }, [sessionId, currentSentenceIndex]);
+
   useEffect(() => {
     if (!autoplayIdRef.current || autoplayIdRef.current !== sessionId) return;
     for (let i = 0; i < totalSentences; i++) {
@@ -1148,9 +1210,13 @@ export default function Home() {
   }, [sessionId, totalSentences, getUrlForIndex, playSentence]);
 
   /** Opens the previous or next roleplay and plays it from the top. With no other one, this one starts again. */
-  const goToRoleplay = (step: 1 | -1) => {
+  /** `onItsOwn`: the end of a roleplay while listening on (not a button the user pressed). */
+  const goToRoleplay = (step: 1 | -1, onItsOwn = false) => {
     clearPendingStart();
-    const target = neighborRoleplay(historyRef.current, generatedSetsRef.current[0]?.id, step, hasVoice);
+    // A new script that is not saved would be lost by moving on by itself: it starts again instead.
+    // A button the user pressed still moves on (the red line has told them).
+    const unsaved = onItsOwn && unsavedIdRef.current !== null && unsavedIdRef.current === generatedSetsRef.current[0]?.id;
+    const target = unsaved ? null : neighborRoleplay(historyRef.current, generatedSetsRef.current[0]?.id, step, hasVoice);
     if (target) {
       loadSession(target, { auto: true });
       return;
@@ -1215,6 +1281,7 @@ export default function Home() {
         await saveChainRef.current;
         await clearSessions();
         setHistory([]);
+        setUnsavedId(null);
       },
     });
   };
@@ -1269,7 +1336,7 @@ export default function Home() {
   const hasScript = generatedSets.length > 0;
   const showCompose = composeOpen || (!hasScript && !loading);
   // Back on the script goes to the home screen first; Back there leaves the app.
-  useBackLayer(!showCompose, () => setComposeOpen(true));
+  useBackLayer(!showCompose, () => setComposeOpen(true), { escape: false });
   useBackLayer(showSpeedPopup, () => setShowSpeedPopup(false));
   const headerTitle = loading
     ? progress || '만드는 중…'
@@ -1315,7 +1382,30 @@ export default function Home() {
               설정 열기
             </button>
           )}
-          <button onClick={() => setError(null)} aria-label="오류 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors">
+          {errorRetry && !loading && (
+            <button onClick={() => handleGenerate()} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
+              다시 시도
+            </button>
+          )}
+          <button onClick={() => showError(null)} aria-label="오류 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {unsavedId && unsavedId === sessionId && unsavedLineClosedId !== unsavedId && (
+        <div role="alert" data-banner="unsaved" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs sm:text-sm">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="flex-1 min-w-0 font-medium leading-tight">
+            {history.some(s => s.id === unsavedId)
+              ? '음성·풀이까지는 저장하지 못했어요. 다른 대본을 열면 저장 안 된 부분이 사라져요.'
+              : '이 대본을 저장하지 못했어요. 다른 대본을 열면 사라져요.'}
+            {repeatMode === 'all' && ' 저장될 때까지 이 대본만 반복해요.'}
+          </span>
+          <button onClick={() => { manualSaveRef.current = true; setSaveAttempt(n => n + 1); }} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
+            다시 저장
+          </button>
+          <button onClick={() => setUnsavedLineClosedId(unsavedId)} aria-label="저장 실패 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors">
             <X size={14} />
           </button>
         </div>
@@ -1408,10 +1498,10 @@ export default function Home() {
           duration={duration}
           playbackSpeed={playbackSpeed}
           showSpeedPopup={showSpeedPopup}
-          onSpeedChange={(speed) => {
+          onSpeedChange={(speed, close = true) => {
             dispatch({ type: 'SET_SPEED', payload: speed });
             writeLocal('roleplay_playback_rate', String(speed));
-            setShowSpeedPopup(false);
+            if (close) setShowSpeedPopup(false);
           }}
           onToggleSpeedPopup={() => setShowSpeedPopup(!showSpeedPopup)}
         />

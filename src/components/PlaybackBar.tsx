@@ -3,6 +3,7 @@
 import React from 'react';
 import { TransportButton, Transport } from './TransportButtons';
 import { BAR_LOOK } from './transportLooks';
+import { RATE_MAX, RATE_MIN, RATE_PRESETS, fmtRate, stepRate } from '../utils/playbackRates';
 
 interface PlaybackBarProps {
   /** The same values and actions the one-hand buttons get; the buttons themselves are in TransportButtons. */
@@ -11,13 +12,14 @@ interface PlaybackBarProps {
   duration: number;
   playbackSpeed: number;
   showSpeedPopup: boolean;
-  onSpeedChange: (speed: number) => void;
+  /** `close`: false for the -/+ steps, which keep the picker open. */
+  onSpeedChange: (speed: number, close?: boolean) => void;
   onToggleSpeedPopup: () => void;
 }
 
 const SMALL_BTN = 'flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)]';
 
-const SPEEDS = Array.from({ length: 16 }, (_, i) => (0.5 + i * 0.1).toFixed(1));
+const STEP_BTN = 'w-10 h-10 rounded-lg text-lg font-black text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 disabled:opacity-30 transition-colors';
 
 export default React.memo(function PlaybackBar({
   transport, currentTime, duration, playbackSpeed, showSpeedPopup, onSpeedChange, onToggleSpeedPopup,
@@ -34,34 +36,42 @@ export default React.memo(function PlaybackBar({
           <div className="relative">
             <button
               onClick={onToggleSpeedPopup}
-              aria-label={`재생 속도 ${playbackSpeed.toFixed(1)}배`}
+              aria-label={`재생 속도 ${fmtRate(playbackSpeed).replace(/x$/, '')}배`}
               aria-expanded={showSpeedPopup}
               className={`${SMALL_BTN} px-[min(1.5vw,6px)] rounded-lg font-bold transition-all border text-[min(2.9vw,11px)] ${showSpeedPopup
                 ? 'bg-indigo-600 text-white border-indigo-600'
                 : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
             >
-              {playbackSpeed.toFixed(1)}x
+              {fmtRate(playbackSpeed)}
             </button>
             {showSpeedPopup && (
               <>
                 <div className="fixed inset-0 z-[60]" onClick={onToggleSpeedPopup} />
-                <div role="dialog" aria-label="재생 속도" className="absolute bottom-full left-0 mb-2 z-[61] w-[232px] grid grid-cols-4 gap-1 p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-lg">
-                  {SPEEDS.map(speedStr => {
-                    const speed = parseFloat(speedStr);
-                    const selected = Math.abs(playbackSpeed - speed) < 0.01;
-                    return (
-                      <button
-                        key={speedStr}
-                        onClick={() => onSpeedChange(speed)}
-                        aria-pressed={selected}
-                        className={`h-10 rounded-lg text-[13px] font-bold transition-colors ${selected
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
-                      >
-                        {speedStr}
-                      </button>
-                    );
-                  })}
+                <div role="dialog" aria-label="재생 속도" className="absolute bottom-full left-0 mb-2 z-[61] p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-lg">
+                  {/* Six common speeds are one tap; anything between is -/+ 0.1, which keeps the picker open. */}
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <button onClick={() => onSpeedChange(stepRate(playbackSpeed, -1), false)} disabled={playbackSpeed <= RATE_MIN} aria-label="배속 0.1 낮추기" className={STEP_BTN}>−</button>
+                    <span className="text-sm font-bold text-slate-600 dark:text-slate-300 tabular-nums">{fmtRate(playbackSpeed)}</span>
+                    <button onClick={() => onSpeedChange(stepRate(playbackSpeed, 1), false)} disabled={playbackSpeed >= RATE_MAX} aria-label="배속 0.1 높이기" className={STEP_BTN}>+</button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {RATE_PRESETS.map(speed => {
+                      const selected = Math.abs(playbackSpeed - speed) < 0.001;
+                      return (
+                        <button
+                          key={speed}
+                          onClick={() => onSpeedChange(speed)}
+                          aria-pressed={selected}
+                          aria-label={`배속 ${fmtRate(speed)}`}
+                          className={`w-11 h-10 rounded-lg text-[13px] font-bold tabular-nums transition-colors ${selected
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'}`}
+                        >
+                          {fmtRate(speed).replace(/x$/, '')}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </>
             )}

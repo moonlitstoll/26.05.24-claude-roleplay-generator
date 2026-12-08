@@ -41,7 +41,10 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({
         error: 'Invalid request',
-        details: parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join(', ')
+        details: parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join(', '),
+        // The same request fails the same way again, so the page offers no [다시 시도] for it.
+        reason: 'bad_request',
+        retryable: false,
       }, { status: 400 });
     }
 

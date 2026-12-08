@@ -18,7 +18,7 @@ interface HistorySidebarProps {
 const LANGUAGE_LABEL: Record<string, string> = { Vietnamese: '베트남어', English: '영어' };
 
 export default function HistorySidebar({ history, activeId, onLoadSession, onDeleteItem, onClearAll, onClose }: HistorySidebarProps) {
-  useBackLayer(true, onClose);
+  useBackLayer(true, onClose, { modal: true });
   return (
     <div className="fixed inset-0 z-[100] bg-slate-900/40 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
       <div
