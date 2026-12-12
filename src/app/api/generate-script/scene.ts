@@ -221,9 +221,13 @@ export function vietnameseCall(
 /** Stands where a typed topic would be; the rules themselves come once, from scenePrompt. */
 export const SCENE_INPUT = '아래 [상황 정하기]에 따라 새로 지어낸 상황';
 
-/** The part of the request that asks for a new scene. `recent`: scenes made before, newest first. */
+/**
+ * The part of the request that asks for a new scene. `recent`: scenes made before, newest first.
+ * `aroundExpressions`: the user gave words to use, so the story grows from those and the hints come second.
+ */
 export function scenePrompt(
   { topic, hints, tie, a, b, rough }: Direction, recent: string[], language: string, region: Region = 'north',
+  aroundExpressions = false,
 ): string {
   const vietnamese = language === 'Vietnamese';
   const who = (p: Person) => `${p.age}세 ${p.gender === 'male' ? '남성' : '여성'}${p.part ? `(${p.part})` : ''}`;
@@ -233,9 +237,11 @@ export function scenePrompt(
     '대화가 시작될 구체적인 까닭이 있어야 한다: 바라는 것, 전할 소식, 궁금한 일, 우스운 일, 곤란한 일처럼 무엇이든 좋다. 우연히 마주쳐 안부나 덕담만 나누는 장면은 쓰지 않는다. 맨 먼저 떠오르는 흔한 상황은 버리고 다른 것을 고르되, 억지로 별나게 꾸미지 않는다.',
     '분위기는 자유다. 다정해도, 웃겨도, 다투어도 된다. 사과나 항의 쪽으로만 몰지 않고, 끝에서 꼭 좋게 마무리하지 않아도 된다.',
     topic
-      ? `이번 실마리: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}"${hints.map(h => `, ${h.who ? `${h.who}의 ` : ''}${h.kind}: "${h.word}"`).join('')}. 실마리는 이야기를 떠올리는 데만 쓴다. 이야기의 중심이 될 것을 하나 고르고, 거기에 저절로 이어지는 것만 더한다. 나머지는 대사에도 제목에도 넣지 않는다. 실마리를 다 쓰는 것보다 앞뒤가 맞는 것이 중요하다.`
-      : '이번에는 정해 준 실마리가 없다. 생활 분야와 용건을 모두 자유롭게 정한다.',
-    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 지키고, 나머지는 그 나이의 생활에 맞게 정한다. 실마리가 두 사람의 나이나 사이와 어긋나면 실마리를 버린다.`,
+      ? `이번 실마리: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}"${hints.map(h => `, ${h.who ? `${h.who}의 ` : ''}${h.kind}: "${h.word}"`).join('')}. ${aroundExpressions
+        ? '이야기의 중심은 실마리가 아니라 아래 [넣을 표현]이 저절로 나올 만한 일이다. 실마리는 거기에 어울리는 것만 쓰고, 어울리지 않으면 모두 버린다. 버린 것은 대사에도 제목에도 넣지 않는다.'
+        : '실마리는 이야기를 떠올리는 데만 쓴다. 이야기의 중심이 될 것을 하나 고르고, 거기에 저절로 이어지는 것만 더한다. 나머지는 대사에도 제목에도 넣지 않는다. 실마리를 다 쓰는 것보다 앞뒤가 맞는 것이 중요하다.'}`
+      : `이번에는 정해 준 실마리가 없다. 생활 분야와 용건을 모두 ${aroundExpressions ? '아래 [넣을 표현]에 어울리게' : '자유롭게'} 정한다.`,
+    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 ${aroundExpressions ? '[넣을 표현]과 어긋나지 않으면 ' : ''}지키고, 나머지는 그 나이의 생활에 맞게 정한다. 실마리가 두 사람의 나이나 사이와 어긋나면 실마리를 버린다.`,
   ];
   if (vietnamese) {
     const ab = vietnameseCall(a, b, tie, region, rough);

@@ -6,6 +6,7 @@ import { GeneratedSet, ScriptItem } from '../types';
 import { glossPairs, normalizeAnalysis, slangNote } from '../utils/analysis';
 import { buildCloze, ChunkMark, ClozeLevel } from '../utils/cloze';
 import { copyToClipboard, sentenceCopyText } from '../utils/copyText';
+import { UsedExpression, markExpressions } from '../utils/expressions';
 import ClozeDrill from './ClozeDrill';
 import GlossText from './GlossText';
 
@@ -73,11 +74,13 @@ interface ScriptLineProps {
   drillLevel: ClozeLevel;
   drillRound: number;
   onCopyFail?: () => void;
+  /** The words the user asked for, marked where they stand. */
+  expressions?: UsedExpression[];
 }
 
 const ScriptLine = React.memo(function ScriptLine({
   line, idx, isActive, scrollRefs, onPlaySentence, showAnalysis, showBreakdown,
-  pendingNote, onRetryAnalysis, drillMode, drillLevel, drillRound, onCopyFail,
+  pendingNote, onRetryAnalysis, drillMode, drillLevel, drillRound, onCopyFail, expressions,
 }: ScriptLineProps) {
   const play = () => onPlaySentence(idx);
 
@@ -100,6 +103,7 @@ const ScriptLine = React.memo(function ScriptLine({
     () => normalizeAnalysis(line.word_analysis).map(item => ({ ...item, pairs: glossPairs(item), slangText: slangNote(item) })),
     [line.word_analysis],
   );
+  const marked = useMemo(() => (expressions ? markExpressions(line.text, expressions) : null), [line.text, expressions]);
   const hasBreakdown = analysis.some(item => item.pairs.length > 0);
   const drill = useMemo(
     () => (drillMode ? buildCloze(line, idx, drillRound, drillLevel) : null),
@@ -245,7 +249,9 @@ const ScriptLine = React.memo(function ScriptLine({
             aria-label={`${idx + 1}번 문장 재생`}
             className={`text-lg sm:text-xl md:text-2xl leading-snug cursor-pointer mb-0.5 px-1 font-medium ${isActive ? 'text-black dark:text-white' : 'text-slate-900 dark:text-slate-100'}`}
           >
-            {line.text}
+            {marked?.map((piece, i) => (piece.marked
+              ? <mark key={i} className="rounded-sm bg-amber-200/70 dark:bg-amber-400/25 text-inherit box-decoration-clone">{piece.text}</mark>
+              : <React.Fragment key={i}>{piece.text}</React.Fragment>)) ?? line.text}
           </div>
 
           {showAnalysis && explanation}
@@ -281,6 +287,7 @@ export default React.memo(function ScriptViewer({
                 drillLevel={drillLevel}
                 drillRound={drillRound}
                 onCopyFail={onCopyFail}
+                expressions={set.expressions}
               />
             );
           })}

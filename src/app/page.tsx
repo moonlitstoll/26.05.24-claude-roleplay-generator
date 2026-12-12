@@ -12,6 +12,7 @@ import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStor
 import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { addPasted, readClipboard } from '../utils/pasteText';
+import { UsedExpression, expressionProblem, parseExpressions } from '../utils/expressions';
 import { FAVORITES_KEY, RECENT_KEY, decodeIds, orderSaved, toggleFavorite, touchRecent } from '../utils/savedList';
 import { recentSituations } from '../utils/recentSituations';
 import { sessionTitle } from '../utils/sessionTitle';
@@ -79,6 +80,7 @@ export default function Home() {
   const [draftLanguage, setDraftLanguage] = useState<'Vietnamese' | 'English'>('Vietnamese');
   const [modelType, setModelType] = useState<string>(DEFAULT_MODEL);
   const [input, setInput] = useState('');
+  const [expressionInput, setExpressionInput] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>('free');
   const [turnCount, setTurnCount] = useState(3);
@@ -110,6 +112,8 @@ export default function Home() {
   const manualSaveRef = useRef(false);
   useEffect(() => { unsavedIdRef.current = unsavedId; }, [unsavedId]);
   const [analysisNote, setAnalysisNote] = useState('');
+  // Expressions the new script still lacks after the second try; shown until closed or another script is on screen.
+  const [missedExpressions, setMissedExpressions] = useState<{ setId: string; words: string[] } | null>(null);
   // Lines that got the one-voice spare reader, and whether the voice notice was closed or is being retried.
   const [spareLines, setSpareLines] = useState<number[]>([]);
   const [voiceNoticeClosed, setVoiceNoticeClosed] = useState(false);
@@ -157,10 +161,10 @@ export default function Home() {
   const handleCopyFail = React.useCallback(() => {
     setToast({ message: '복사하지 못했어요. 문장을 길게 눌러 골라 복사해 주세요.', type: 'error' });
   }, []);
-  const handlePaste = async () => {
+  const pasteInto = async (setText: typeof setInput) => {
     const copied = await readClipboard();
     if ('text' in copied) {
-      setInput(prev => addPasted(prev, copied.text));
+      setText(prev => addPasted(prev, copied.text));
       return true;
     }
     setToast({
@@ -1065,6 +1069,12 @@ export default function Home() {
       setToast({ message: `${INPUT_MAX.toLocaleString()}자까지 넣을 수 있어요 (지금 ${input.length.toLocaleString()}자)`, type: 'error' });
       return;
     }
+    const expressions = mode === 'roleplay' ? parseExpressions(expressionInput) : [];
+    const problem = expressionProblem(expressions, turnCount);
+    if (problem) {
+      setToast({ message: problem, type: 'error' });
+      return;
+    }
     const lang = draftLanguage;
     setLanguage(lang);
     languageRef.current = lang;
@@ -1080,6 +1090,7 @@ export default function Home() {
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: 0 });
     showError(null);
     setAnalysisNote('');
+    setMissedExpressions(null);
     activeSetIdRef.current = null;
     isGeneratingRef.current = true;
 
@@ -1093,7 +1104,7 @@ export default function Home() {
       setProgress('대본 쓰는 중…');
 
       // Stage 1: lines + translation only, so the script can be shown and voiced right away.
-      const data = await postJsonWithRetry<{ script: ScriptItem[]; situation?: string; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
+      const data = await postJsonWithRetry<{ script: ScriptItem[]; situation?: string; expressions?: UsedExpression[]; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
         '/api/generate-script',
         {
           input, language: lang,
@@ -1102,12 +1113,13 @@ export default function Home() {
           model: modelType,
           region,
           recentSituations: recentSituations(historyRef.current),
+          ...(expressions.length > 0 && { expressions }),
         },
         {
           onRetry: (info: RetryInfo) => setProgress(`다시 시도 중 (${FAIL_REASON_LABEL[info.reason]})…`),
         }
       );
-      const { script, speakers, situation } = data;
+      const { script, speakers, situation, expressions: usedExpressions } = data;
 
       const scriptWithIndices: ScriptItem[] = script.map((item: ScriptItem) => {
         const who = speakers?.[item.speaker];
@@ -1121,7 +1133,10 @@ export default function Home() {
         timestamp: new Date(),
         input: input || "Random Topic",
         situation,
+        expressions: usedExpressions,
       });
+      const missed = (usedExpressions ?? []).filter(e => !e.used).map(e => e.given);
+      if (missed.length > 0) setMissedExpressions({ setId, words: missed });
 
       activeSetIdRef.current = setId;
       setGeneratedSets(newSets);
@@ -1254,6 +1269,7 @@ export default function Home() {
       setHomeOpen(false);
       setDraftLanguage(session.language as any);
       setInput(session.input === 'Random' || session.input === 'Random Topic' ? '' : session.input || '');
+      setExpressionInput((session.sets[0]?.expressions ?? []).map(e => e.given).join(', '));
       setShowHistory(false);
     }
     setGeneratedSets(sets);
@@ -1589,6 +1605,16 @@ export default function Home() {
         </div>
       )}
 
+      {missedExpressions && missedExpressions.setId === sessionId && !showHome && (
+        <div role="status" data-banner="missed-expressions" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="flex-1 min-w-0 font-medium leading-tight">대본에 못 넣은 표현: {missedExpressions.words.join(', ')}</span>
+          <button onClick={() => setMissedExpressions(null)} aria-label="못 넣은 표현 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {toolbarOpen && hasScript && !showHome && (
         <StudyToolbar
           drillMode={drillMode}
@@ -1613,7 +1639,10 @@ export default function Home() {
             hasScript={hasScript}
             hasSaved={history.length > 0}
             onInputChange={setInput}
-            onPaste={handlePaste}
+            onPaste={() => pasteInto(setInput)}
+            expressions={expressionInput}
+            onExpressionsChange={setExpressionInput}
+            onPasteExpressions={() => pasteInto(setExpressionInput)}
             onModeChange={setMode}
             onLanguageChange={setDraftLanguage}
             onTurnCountChange={setTurnCount}

@@ -1,3 +1,5 @@
+import type { UsedExpression } from '../utils/expressions';
+
 export interface ScriptItem {
   speaker: string;
   text: string;
@@ -27,6 +29,8 @@ export interface GeneratedSet {
   input: string;
   // The scene the model made up when no topic was typed. Unset with a topic, and in sessions saved before 2026-12-12.
   situation?: string;
+  // What was typed under [넣을 표현], and the words in the script that stand for it. Unset when nothing was.
+  expressions?: UsedExpression[];
 }
 
 // Map of segmentIndex -> Blob URL

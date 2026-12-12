@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { ArrowLeft, ClipboardPaste, History as HistoryIcon, Mic, RefreshCw } from 'lucide-react';
+import { expressionLimit, parseExpressions } from '../utils/expressions';
 
 type Mode = 'roleplay' | 'analysis';
 type Language = 'Vietnamese' | 'English';
@@ -17,6 +18,10 @@ interface ComposePanelProps {
   onInputChange: (value: string) => void;
   /** Puts the copied text into the box; true when there was some. */
   onPaste: () => Promise<boolean>;
+  /** Words the conversation must contain, apart from the topic. */
+  expressions: string;
+  onExpressionsChange: (value: string) => void;
+  onPasteExpressions: () => Promise<boolean>;
   onModeChange: (mode: Mode) => void;
   onLanguageChange: (language: Language) => void;
   onTurnCountChange: (count: number) => void;
@@ -50,45 +55,95 @@ function Segmented<T extends string | number>({ options, value, onChange }: {
   );
 }
 
-export default function ComposePanel({
-  input, mode, language, turnCount, loading, hasScript, hasSaved,
-  onInputChange, onPaste, onModeChange, onLanguageChange, onTurnCountChange,
-  onGenerate, onShowHistory, onBackToScript,
-}: ComposePanelProps) {
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+/** A text box with its name and a [붙여넣기] button above it. */
+function TextBox({ id, label, note, value, onChange, onPaste, className, ...box }: {
+  id: string;
+  label: string;
+  note?: React.ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+  onPaste: () => Promise<boolean>;
+  rows: number;
+  placeholder: string;
+  className: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
   // Pasted text goes at the end, which a long text would hide below the edge of the box.
   const showEndRef = useRef(false);
   useEffect(() => {
-    const el = inputRef.current;
+    const el = ref.current;
     if (showEndRef.current && el) el.scrollTop = el.scrollHeight;
     showEndRef.current = false;
-  }, [input]);
+  }, [value]);
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="inline-flex items-baseline gap-1.5">
+          <label htmlFor={id} className={LABEL}>{label}</label>
+          {note}
+        </span>
+        {/* -my: the button is taller than the label but does not push the box down. */}
+        <button
+          onClick={async () => { showEndRef.current = true; if (!(await onPaste())) showEndRef.current = false; }}
+          aria-label={`${label}에 붙여넣기`}
+          className="-my-1.5 h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[13px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+        >
+          <ClipboardPaste size={14} /> 붙여넣기
+        </button>
+      </div>
+      <textarea
+        ref={ref}
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        {...box}
+        className={`block w-full px-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 outline-none transition-all text-base resize-none text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${className}`}
+      />
+    </div>
+  );
+}
+
+export default function ComposePanel({
+  input, expressions, mode, language, turnCount, loading, hasScript, hasSaved,
+  onInputChange, onPaste, onExpressionsChange, onPasteExpressions, onModeChange, onLanguageChange, onTurnCountChange,
+  onGenerate, onShowHistory, onBackToScript,
+}: ComposePanelProps) {
+  const expressionCount = parseExpressions(expressions).length;
+  const limit = expressionLimit(turnCount);
   return (
     <div className="max-w-xl mx-auto px-3 py-4 sm:py-8 space-y-4">
       <p className="px-1 text-sm text-slate-500 dark:text-slate-400">주제를 적으면 대본과 음성, 단어 풀이를 만들어 드려요.</p>
 
       <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-4">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label htmlFor="compose-input" className={LABEL}>{mode === 'roleplay' ? '주제' : '분석할 문장'}</label>
-            {/* -my: the button is taller than the label but does not push the box down. */}
-            <button
-              onClick={async () => { showEndRef.current = true; if (!(await onPaste())) showEndRef.current = false; }}
-              className="-my-1.5 h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[13px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
-            >
-              <ClipboardPaste size={14} /> 붙여넣기
-            </button>
-          </div>
-          <textarea
-            ref={inputRef}
-            id="compose-input"
-            value={input}
-            onChange={(e) => onInputChange(e.target.value)}
-            rows={4}
-            placeholder={mode === 'roleplay' ? '상황, 주제, 단어를 적어 주세요. 비워 두면 임의로 정합니다.' : '분석할 문장을 그대로 붙여 넣어 주세요.'}
-            className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 outline-none transition-all text-base resize-none text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+        <TextBox
+          id="compose-input"
+          label={mode === 'roleplay' ? '주제' : '분석할 문장'}
+          value={input}
+          onChange={onInputChange}
+          onPaste={onPaste}
+          rows={mode === 'roleplay' ? 3 : 4}
+          placeholder={mode === 'roleplay' ? '상황이나 주제를 적어 주세요. 비워 두면 임의로 정합니다.' : '분석할 문장을 그대로 붙여 넣어 주세요.'}
+          className="py-3"
+        />
+
+        {mode === 'roleplay' && (
+          <TextBox
+            id="compose-expressions"
+            label="넣을 표현"
+            note={expressionCount > 0 && (
+              <span className={`text-xs font-bold tabular-nums ${expressionCount > limit ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                {expressionCount}/{limit}개
+              </span>
+            )}
+            value={expressions}
+            onChange={onExpressionsChange}
+            onPaste={onPasteExpressions}
+            rows={1}
+            placeholder={language === 'Vietnamese' ? '예: bó tay, 어쩔 수 없다' : '예: no way, 어쩔 수 없다'}
+            // One line until more is written, then up to about four.
+            className="py-2.5 field-sizing-content max-h-30"
           />
-        </div>
+        )}
 
         <div className="space-y-2">
           <span className={LABEL}>종류</span>

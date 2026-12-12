@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GenerateContentResult, GoogleGenerativeAI } from '@google/generative-ai';
 import {
   generateContentWithRetry,
   parseModelJson,
@@ -13,8 +13,14 @@ import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
 import { SCENE_INPUT, cleanSituation, drawDirection, isMixed, scenePrompt } from './scene';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
+import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
+import { ExpressionReport, checkExpressions, expressionPrompt, missedOf, withExpressionReport } from './expressions';
 
 export const maxDuration = 60;
+
+// A second try for left-out expressions has to end inside the 60s above, or the first script would be lost too.
+const ANSWER_BY_MS = 55000;
+const SECOND_TRY_MIN_MS = 15000;
 
 const RequestSchema = z.object({
   input: z.string().max(2000).default(''),
@@ -28,12 +34,15 @@ const RequestSchema = z.object({
   region: z.enum(['north', 'south']).default('north'),
   // Scenes of the last scripts made without a topic, newest first. The model is told to stay away from them.
   recentSituations: z.array(z.string().max(200)).max(RECENT_SITUATIONS).default([]),
-});
+  // Words the conversation must contain.
+  expressions: z.array(z.string().trim().min(1).max(EXPRESSION_MAX)).default([]),
+}).refine(r => !expressionProblem(r.expressions, r.count), { path: ['expressions'], message: 'too many for this length' });
 
 interface DialogueResult {
   situation?: string;
   speakers: Record<string, { gender?: 'male' | 'female'; role?: string } | null>;
   script: { speaker: string; text: string; translation: string }[];
+  expressions?: ExpressionReport[];
 }
 
 /**
@@ -42,6 +51,7 @@ interface DialogueResult {
  * can be shown while the much longer analysis is still being written.
  */
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   try {
     const rawBody = await req.json();
     const parsed = RequestSchema.safeParse(rawBody);
@@ -57,6 +67,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { input, language, count, apiKey, model: modelName, mode, region, recentSituations } = parsed.data;
+    // Sentence analysis takes the text as it is; there is nothing to put words into.
+    const expressions = mode === 'roleplay' ? parsed.data.expressions : [];
     const selectedModel = resolveModel(modelName);
 
     console.log('[API] Script request:', { input, language, count, selectedModel });
@@ -78,14 +90,14 @@ export async function POST(req: NextRequest) {
     const makesScene = isInputEmpty && mode === 'roleplay' && count > 0;
 
     const genAI = new GoogleGenerativeAI(finalApiKey);
-    const model = genAI.getGenerativeModel({
+    const modelWithin = (timeout: number) => genAI.getGenerativeModel({
       model: selectedModel,
       generationConfig: {
         responseMimeType: "application/json",
-        responseSchema: makesScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA,
+        responseSchema: withExpressionReport(makesScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA, expressions),
         ...modelTuning(selectedModel, 1.2),
       },
-    }, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
+    }, { timeout });
 
     const promptInput = makesScene
       ? SCENE_INPUT
@@ -95,27 +107,49 @@ export async function POST(req: NextRequest) {
 
     const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (makesScene ? scenePrompt(drawDirection(language), recentSituations, language, region) : '');
+      + (makesScene ? scenePrompt(drawDirection(language), recentSituations, language, region, expressions.length > 0) : '');
 
-    const data = await generateContentWithRetry(model, prompt, {
-      validate: (result) => {
-        const json = parseModelJson<DialogueResult>(result);
-        if (!Array.isArray(json?.script) || !json.script.some(line => line?.text?.trim())) {
-          throw new BadModelOutputError('Model returned an empty script');
-        }
-        if (makesScene && json.script.some(isMixed)) {
-          throw new BadModelOutputError('Model mixed the two languages');
-        }
-        return json;
-      },
+    const validate = (result: GenerateContentResult) => {
+      const json = parseModelJson<DialogueResult>(result);
+      if (!Array.isArray(json?.script) || !json.script.some(line => line?.text?.trim())) {
+        throw new BadModelOutputError('Model returned an empty script');
+      }
+      if (makesScene && json.script.some(isMixed)) {
+        throw new BadModelOutputError('Model mixed the two languages');
+      }
+      // The model sometimes pads a line with blank lines, which would be shown and read as pauses.
+      const script = json.script
+        .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
+        .filter(line => line.text);
+      return { ...json, script, expressions: checkExpressions(expressions, script, json.expressions) };
+    };
+
+    let data = await generateContentWithRetry(
+      modelWithin(GEMINI_REQUEST_TIMEOUT_MS), prompt + expressionPrompt(expressions, { makesScene }), { validate },
+    );
+
+    // Some expressions were left out: one more script, once, and the one that has more of them is kept.
+    const missed = missedOf(data.expressions);
+    const timeLeft = ANSWER_BY_MS - (Date.now() - startedAt);
+    if (missed.length > 0 && timeLeft >= SECOND_TRY_MIN_MS) {
+      console.warn(`[API] ${missed.length} of ${expressions.length} expressions left out, writing the script once more`);
+      try {
+        const second = await generateContentWithRetry(
+          modelWithin(Math.min(timeLeft, GEMINI_REQUEST_TIMEOUT_MS)),
+          prompt + expressionPrompt(expressions, { makesScene, missed }),
+          { validate, maxRetries: 0 },
+        );
+        if (missedOf(second.expressions).length < missed.length) data = second;
+      } catch {
+        // The first script is still good; the page says what it lacks.
+      }
+    }
+
+    return NextResponse.json({
+      ...data,
+      situation: makesScene ? cleanSituation(data.situation) : undefined,
+      expressions: expressions.length > 0 ? data.expressions : undefined,
     });
-
-    // The model sometimes pads a line with blank lines, which would be shown and read as pauses.
-    const script = data.script
-      .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
-      .filter(line => line.text);
-
-    return NextResponse.json({ ...data, script, situation: makesScene ? cleanSituation(data.situation) : undefined });
   } catch (error: unknown) {
     const failure = classifyGeminiError(error);
     console.error(`[API] Error generating script (${failure.reason}):`, failure.message);
