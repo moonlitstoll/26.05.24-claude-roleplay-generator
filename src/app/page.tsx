@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
-import { mergeAudioToWav } from '../utils/audioMerge';
+import { buildTimeline, mergeAudioToWav } from '../utils/audioMerge';
 import { saveSession, getSessions, deleteSession, clearSessions, SavedSession } from '../utils/storage';
 import { ScriptItem, GeneratedSet, AudioMap, TimelineSegment, WordAnalysisObj } from '../types';
 import { DEFAULT_MODEL, resolveModel } from '../constants/models';
@@ -17,8 +17,10 @@ import {
   DEFAULT_LINE_GAP, LineGap, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
   nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistPosition, sessionAudio, sessionMergeKey,
 } from '../utils/playlist';
+import { lineStart, spotAt, trackLength } from '../utils/seek';
 import { usePlaybackReducer } from '../hooks/usePlaybackReducer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import { useVoiceLengths } from '../hooks/useVoiceLengths';
 import { useMediaSession } from '../hooks/useMediaSession';
 import { useTheme } from '../hooks/useTheme';
 import { useAppUpdate } from '../hooks/useAppUpdate';
@@ -129,7 +131,7 @@ export default function Home() {
 
   // --- Playback State (useReducer) ---
   const [playback, dispatch] = usePlaybackReducer();
-  const { isPlaying, currentTime, duration, playbackSpeed, repeatMode, currentSentenceIndex, totalSentences, isGapActive } = playback;
+  const { isPlaying, currentTime, playbackSpeed, repeatMode, currentSentenceIndex, totalSentences, isGapActive } = playback;
 
   // --- UI State ---
   const [showSpeedPopup, setShowSpeedPopup] = useState(false);
@@ -334,6 +336,25 @@ export default function Home() {
     return audioUrls[index] || audioUrlsSouth[index];
   }, [language, vietnameseAccent, audioUrls, audioUrlsSouth]);
 
+  // --- Progress Bar ---
+  // The lines with their places in the whole roleplay: from the merged file, or, while there is none (a line
+  // has no voice, or the file is still being made), worked out from the length of each line's own file.
+  const voicedLines = React.useMemo(
+    () => Array.from({ length: totalSentences }, (_, index) => ({ index, url: getUrlForIndex(index) }))
+      .filter((l): l is { index: number; url: string } => !!l.url),
+    [totalSentences, getUrlForIndex],
+  );
+  const voiceUrls = React.useMemo(() => voicedLines.map(l => l.url), [voicedLines]);
+  const voiceLengths = useVoiceLengths(voiceUrls, !isMergedMode);
+  const timeline = React.useMemo(() => {
+    if (isMergedMode) return audioTimeline;
+    if (voicedLines.some(l => !(l.url in voiceLengths))) return [];
+    const lines = voicedLines.filter(l => voiceLengths[l.url] > 0);
+    return buildTimeline(lines.map(l => voiceLengths[l.url]), lineGap).map((s, i) => ({ ...s, index: lines[i].index }));
+  }, [isMergedMode, audioTimeline, voicedLines, voiceLengths, lineGap]);
+  const timelineRef = useRef(timeline);
+  useEffect(() => { timelineRef.current = timeline; }, [timeline]);
+
   const getNextStep = React.useCallback((currentIdx: number, total: number, _sets: GeneratedSet[], mode: RepeatMode) => {
     if (mode === 'sentence') {
       return { index: currentIdx, url: getUrlForIndex(currentIdx) };
@@ -535,6 +556,51 @@ export default function Home() {
     }
   }, [currentSentenceIndex, totalSentences, audioTimeline, getUrlForIndex, playSentence, activeElement, clearPendingStart]);
 
+  // --- Progress Bar: moving ---
+  // Paused stays paused, playing goes on from the new place.
+  const seekTo = (time: number) => {
+    const spot = spotAt(timeline, time);
+    const url = spot && getUrlForIndex(spot.index);
+    const merged = mergedAudioRef.current;
+    const a = audioRefA.current;
+    const b = audioRefB.current;
+    if (!spot || !url || !merged || !a || !b) return;
+    clearPendingStart();
+    currentSentenceIndexRef.current = spot.index;
+
+    let target = merged;
+    if (isMergedMode) {
+      activePlayerRef.current = 'Merged';
+      a.pause();
+      b.pause();
+      merged.currentTime = spot.time;
+    } else {
+      // The player that already holds this line is kept; any other line goes into A.
+      const key = activePlayerRef.current === 'B' && b.getAttribute('src') === url ? 'B' : 'A';
+      const spare = key === 'A' ? b : a;
+      target = key === 'A' ? a : b;
+      activePlayerRef.current = key;
+      merged.pause();
+      spare.pause();
+      if (target.getAttribute('src') !== url) target.src = url;
+      target.currentTime = spot.offset;
+      preloadNextTrack(getNextStep(spot.index, totalSentences, generatedSets, repeatMode), key === 'A' ? 'B' : 'A');
+    }
+    dispatch({ type: 'SET_CURRENT_INDEX', payload: spot.index });
+    dispatch({ type: 'SET_CURRENT_TIME', payload: spot.time });
+    if (isPlaying) startAudio(target);
+  };
+
+  // The bar follows a change of line, and shows the right place before anything has been played
+  // (a roleplay opened at the line the user was on).
+  useEffect(() => {
+    const start = lineStart(timeline, currentSentenceIndex);
+    const audio = activeElement();
+    const played = audio?.getAttribute('src') ? audio.currentTime : 0;
+    const time = activePlayerRef.current === 'Merged' ? played || start : start + played;
+    dispatch({ type: 'SET_CURRENT_TIME', payload: time });
+  }, [timeline, currentSentenceIndex, activeElement, dispatch]);
+
   // --- Handlers Ref (for playSentence access in togglePlay) ---
   const handlersRef = useRef({ playSentence, handleNext });
   useEffect(() => { handlersRef.current = { playSentence, handleNext }; }, [playSentence, handleNext]);
@@ -549,8 +615,6 @@ export default function Home() {
       const onPlay = () => {
         if (activePlayerRef.current !== key) return;
         dispatch({ type: 'SET_PLAYING', payload: true });
-        // Both players and the merged track share one progress bar.
-        if (Number.isFinite(audio.duration)) dispatch({ type: 'SET_DURATION', payload: audio.duration });
       };
       // `ended` also pauses, but then the next line starts on its own.
       const onPause = () => {
@@ -632,25 +696,22 @@ export default function Home() {
     const audioB = audioRefB.current;
     if (!audioA || !audioB) return;
 
-    const handleTimeUpdateA = () => { if (activePlayerRef.current === 'A' && document.visibilityState === 'visible') dispatch({ type: 'SET_CURRENT_TIME', payload: audioA.currentTime }); };
-    const handleTimeUpdateB = () => { if (activePlayerRef.current === 'B' && document.visibilityState === 'visible') dispatch({ type: 'SET_CURRENT_TIME', payload: audioB.currentTime }); };
-    const handleDurationA = () => { if (activePlayerRef.current === 'A') dispatch({ type: 'SET_DURATION', payload: audioA.duration }); };
-    const handleDurationB = () => { if (activePlayerRef.current === 'B') dispatch({ type: 'SET_DURATION', payload: audioB.duration }); };
+    const showTime = (audio: HTMLAudioElement) => dispatch({
+      type: 'SET_CURRENT_TIME', payload: lineStart(timelineRef.current, currentSentenceIndexRef.current) + audio.currentTime,
+    });
+    const handleTimeUpdateA = () => { if (activePlayerRef.current === 'A' && document.visibilityState === 'visible') showTime(audioA); };
+    const handleTimeUpdateB = () => { if (activePlayerRef.current === 'B' && document.visibilityState === 'visible') showTime(audioB); };
     const handleEndedA = () => handleTrackEnded('A');
     const handleEndedB = () => handleTrackEnded('B');
 
     audioA.addEventListener('timeupdate', handleTimeUpdateA);
     audioB.addEventListener('timeupdate', handleTimeUpdateB);
-    audioA.addEventListener('durationchange', handleDurationA);
-    audioB.addEventListener('durationchange', handleDurationB);
     audioA.addEventListener('ended', handleEndedA);
     audioB.addEventListener('ended', handleEndedB);
 
     return () => {
       audioA.removeEventListener('timeupdate', handleTimeUpdateA);
       audioB.removeEventListener('timeupdate', handleTimeUpdateB);
-      audioA.removeEventListener('durationchange', handleDurationA);
-      audioB.removeEventListener('durationchange', handleDurationB);
       audioA.removeEventListener('ended', handleEndedA);
       audioB.removeEventListener('ended', handleEndedB);
     };
@@ -696,12 +757,6 @@ export default function Home() {
       }
     };
 
-    const handleDuration = () => {
-      if (activePlayerRef.current === 'Merged' && Number.isFinite(mAudio.duration)) {
-        dispatch({ type: 'SET_DURATION', payload: mAudio.duration });
-      }
-    };
-
     const handleEnded = () => {
       // The file ends with the silence after the last line, so the next roleplay can start straight away.
       if (repeatModeRef.current === 'all') {
@@ -723,12 +778,10 @@ export default function Home() {
 
     mAudio.addEventListener('timeupdate', handleTimeUpdate);
     mAudio.addEventListener('ended', handleEnded);
-    mAudio.addEventListener('durationchange', handleDuration);
     mAudio.addEventListener('play', handlePlay);
     if (!mAudio.paused) handlePlay();
     return () => {
       cancelAnimationFrame(frame);
-      mAudio.removeEventListener('durationchange', handleDuration);
       mAudio.removeEventListener('play', handlePlay);
       mAudio.removeEventListener('timeupdate', handleTimeUpdate);
       mAudio.removeEventListener('ended', handleEnded);
@@ -1514,7 +1567,9 @@ export default function Home() {
         <PlaybackBar
           transport={transport}
           currentTime={currentTime}
-          duration={duration}
+          duration={trackLength(timeline)}
+          onSeek={seekTo}
+          sessionId={sessionId}
           playbackSpeed={playbackSpeed}
           showSpeedPopup={showSpeedPopup}
           onSpeedChange={(speed, close = true) => {

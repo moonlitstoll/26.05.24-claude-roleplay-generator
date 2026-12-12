@@ -3,8 +3,8 @@ import { DEFAULT_REPEAT_MODE, RepeatMode, nextRepeatMode } from '../utils/playli
 
 export interface PlaybackState {
   isPlaying: boolean;
+  /** Seconds from the top of the roleplay, whichever player is playing. */
   currentTime: number;
-  duration: number;
   playbackSpeed: number;
   repeatMode: RepeatMode;
   currentSentenceIndex: number;
@@ -15,7 +15,6 @@ export interface PlaybackState {
 export type PlaybackAction =
   | { type: 'SET_PLAYING'; payload: boolean }
   | { type: 'SET_CURRENT_TIME'; payload: number }
-  | { type: 'SET_DURATION'; payload: number }
   | { type: 'SET_SPEED'; payload: number }
   | { type: 'TOGGLE_REPEAT_MODE' }
   | { type: 'SET_REPEAT_MODE'; payload: RepeatMode }
@@ -28,7 +27,6 @@ export type PlaybackAction =
 const initialState: PlaybackState = {
   isPlaying: false,
   currentTime: 0,
-  duration: 0,
   playbackSpeed: 1.0,
   repeatMode: DEFAULT_REPEAT_MODE,
   currentSentenceIndex: -1,
@@ -42,8 +40,6 @@ function playbackReducer(state: PlaybackState, action: PlaybackAction): Playback
       return { ...state, isPlaying: action.payload };
     case 'SET_CURRENT_TIME':
       return { ...state, currentTime: action.payload };
-    case 'SET_DURATION':
-      return { ...state, duration: action.payload };
     case 'SET_SPEED':
       return { ...state, playbackSpeed: action.payload };
     case 'TOGGLE_REPEAT_MODE':
