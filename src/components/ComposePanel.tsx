@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { ArrowLeft, History as HistoryIcon, Mic, RefreshCw } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { ArrowLeft, ClipboardPaste, History as HistoryIcon, Mic, RefreshCw } from 'lucide-react';
 
 type Mode = 'roleplay' | 'analysis';
 type Language = 'Vietnamese' | 'English';
@@ -14,6 +14,8 @@ interface ComposePanelProps {
   loading: boolean;
   hasScript: boolean;
   onInputChange: (value: string) => void;
+  /** Puts the copied text into the box; true when there was some. */
+  onPaste: () => Promise<boolean>;
   onModeChange: (mode: Mode) => void;
   onLanguageChange: (language: Language) => void;
   onTurnCountChange: (count: number) => void;
@@ -49,17 +51,35 @@ function Segmented<T extends string | number>({ options, value, onChange }: {
 
 export default function ComposePanel({
   input, mode, language, turnCount, loading, hasScript,
-  onInputChange, onModeChange, onLanguageChange, onTurnCountChange,
+  onInputChange, onPaste, onModeChange, onLanguageChange, onTurnCountChange,
   onGenerate, onShowHistory, onBackToScript,
 }: ComposePanelProps) {
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Pasted text goes at the end, which a long text would hide below the edge of the box.
+  const showEndRef = useRef(false);
+  useEffect(() => {
+    const el = inputRef.current;
+    if (showEndRef.current && el) el.scrollTop = el.scrollHeight;
+    showEndRef.current = false;
+  }, [input]);
   return (
     <div className="max-w-xl mx-auto px-3 py-4 sm:py-8 space-y-4">
       <p className="px-1 text-sm text-slate-500 dark:text-slate-400">주제를 적으면 대본과 음성, 단어 풀이를 만들어 드려요.</p>
 
       <div className="p-4 bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 space-y-4">
         <div className="space-y-2">
-          <label htmlFor="compose-input" className={LABEL}>{mode === 'roleplay' ? '주제' : '분석할 문장'}</label>
+          <div className="flex items-center justify-between">
+            <label htmlFor="compose-input" className={LABEL}>{mode === 'roleplay' ? '주제' : '분석할 문장'}</label>
+            {/* -my: the button is taller than the label but does not push the box down. */}
+            <button
+              onClick={async () => { showEndRef.current = true; if (!(await onPaste())) showEndRef.current = false; }}
+              className="-my-1.5 h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-[13px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+            >
+              <ClipboardPaste size={14} /> 붙여넣기
+            </button>
+          </div>
           <textarea
+            ref={inputRef}
             id="compose-input"
             value={input}
             onChange={(e) => onInputChange(e.target.value)}

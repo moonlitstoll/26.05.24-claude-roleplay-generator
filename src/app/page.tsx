@@ -11,6 +11,7 @@ import { readLocal, writeLocal } from '../utils/safeStorage';
 import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStorage } from '../utils/offline';
 import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
+import { addPasted, readClipboard } from '../utils/pasteText';
 import { sessionTitle } from '../utils/sessionTitle';
 import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
 import {
@@ -146,6 +147,18 @@ export default function Home() {
   const handleCopyFail = React.useCallback(() => {
     setToast({ message: '복사하지 못했어요. 문장을 길게 눌러 골라 복사해 주세요.', type: 'error' });
   }, []);
+  const handlePaste = async () => {
+    const copied = await readClipboard();
+    if ('text' in copied) {
+      setInput(prev => addPasted(prev, copied.text));
+      return true;
+    }
+    setToast({
+      message: copied.problem === 'empty' ? '복사한 글이 없어요.' : '붙여넣지 못했어요. 글 칸을 길게 눌러 붙여넣어 주세요.',
+      type: 'error',
+    });
+    return false;
+  };
   const [confirmState, setConfirmState] = useState<{ message: string; confirmText?: string; onConfirm: () => void } | null>(null);
   const { theme, setTheme } = useTheme();
   const updateAvailable = useAppUpdate();
@@ -1522,6 +1535,7 @@ export default function Home() {
             loading={loading}
             hasScript={hasScript}
             onInputChange={setInput}
+            onPaste={handlePaste}
             onModeChange={setMode}
             onLanguageChange={setDraftLanguage}
             onTurnCountChange={setTurnCount}
