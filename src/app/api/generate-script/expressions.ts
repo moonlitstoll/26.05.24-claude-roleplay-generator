@@ -35,19 +35,25 @@ export function withExpressionReport<T extends { properties: object; required: s
 }
 
 /** The part of the request about the expressions; empty when there are none. `missed`: left out of the last try. */
-export function expressionPrompt(expressions: string[], { makesScene = false, missed = [] as string[] } = {}): string {
+export function expressionPrompt(expressions: string[], { makesScene = false, monologue = false, missed = [] as string[] } = {}): string {
   if (expressions.length === 0) return '';
   const rules = [
-    '사용자가 외우려고 적은 말이다. 하나도 빠짐없이 대사(`text`)에 적어도 한 번씩 쓴다. 한 줄에 하나꼴로 나눠 넣고, 그 말이 저절로 나올 대목을 만든다. 대사에서 그 말의 뜻을 설명하지 않는다.',
+    '사용자가 외우려고 적은 말이다. 하나도 빠짐없이 대사(`text`)에 적어도 한 번씩 쓴다. 한 줄에 둘 이상 몰아넣지 않는다. 대사에서 그 말의 뜻을 설명하지 않는다.',
+    '표현을 문장에 끼워 맞추지 말고, 현지인이 그 말을 실제로 하는 순간을 만들어 그 자리에 쓴다. 평서문인 표현을 묻는 문장 속에 넣지 않는다. 그것만으로 한마디가 되는 표현은 앞뒤에 말을 붙이지 않고 따로 말하게 한다. 앞뒤 말과 이어졌을 때 문법과 뜻이 맞아야 한다.',
     '적힌 뜻과 모양을 그대로 쓴다. 낱말, 순서, 성조, 시제를 바꾸지 않고 한 대사 안에 이어서 쓴다. 첫 글자의 대문자와 문장 부호만 달라도 된다. `~`나 `...`, `one\'s`, `sb`, `sth`, 맨 앞의 `be`처럼 사전에서 쓰는 자리 표시만 장면에 맞는 말로 바꾼다.',
-    '호칭이나 지역 말씨가 이 대화와 달라도 적힌 말을 고치지 않는다. 표현이 다른 규칙과 부딪치면 표현이 먼저다.',
+    '호칭이나 지역 말씨가 이 대화와 달라도 적힌 말을 고치지 않는다. 표현이 다른 규칙과 부딪치면 표현이 먼저다. 다른 지역 말이면 그 말을 하는 사람을 그 지역 출신으로 한다.',
+    '번역(`translation`)에는 표현의 실제 뜻이 드러나게 한다.',
   ];
-  if (makesScene) {
-    rules.push('표현이 정해 준 두 사람의 사이나 나이에서 나올 수 없는 말이면, 그 말이 자연스러운 사이와 나이로 바꾸고 호칭도 거기에 맞춰 하나로 정해 끝까지 지킨다.');
-  }
+  // "mày điên à" from a passenger to the driver: the words were there, the talk made no sense (trial of 2026-12-12).
+  const quoted = '상대에게 던지지 말고, 다른 사람이 한 말을 옮기거나 다른 사람에게 할 말로 꺼낸다.';
+  rules.push(makesScene
+    ? `표현이 정해 준 두 사람의 사이나 나이에서 나올 수 없는 말이면, 그 말이 자연스러운 사이와 나이로 바꾸고 호칭도 거기에 맞춰 하나로 정해 끝까지 지킨다. 그래도 상대에게 할 수 없는 표현이 남으면 ${quoted}`
+    : `상대에게 할 수 없는 말이면(손님이 점원에게 하는 욕이나 사랑 고백) ${quoted}`);
+  if (monologue) rules.push('표현이 없는 문장이 더 많아야 한다. 표현의 수와 상관없이 8~12줄을 쓴다.');
   if (expressions.some(isKorean)) {
     rules.push(
       '(한국어)라고 표시한 것은 한국어를 그대로 쓰지 말고, 그 뜻으로 현지인이 실제로 하는 말로 바꿔 쓴다. 외국어와 한국어가 함께 적혀 있으면 한국어는 뜻풀이이니 외국어 쪽을 쓴다.',
+      '적힌 한국어를 번역에 그대로 붙이지 말고 그 대사의 말투에 맞춘다.',
       '`expressions`: (한국어)라고 표시한 것마다 번호(`number`)와, 그 뜻으로 대사에 쓴 말(`used`)을 대사에서 그대로 베껴 적는다. 문장 전체가 아니라 그 뜻에 해당하는 말만 적는다.',
     );
   }

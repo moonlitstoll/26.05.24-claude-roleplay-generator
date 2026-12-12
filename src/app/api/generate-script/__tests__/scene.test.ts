@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AREAS, CLOSE_SPEECH, ELDER_SPEECH, KINDS, LOCAL, PURPOSES } from '../materials';
-import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, isMixed, scenePrompt, vietnameseCall } from '../scene';
+import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, drawDirectionFor, isMixed, scenePrompt, vietnameseCall } from '../scene';
 import { SCENE_DIALOGUE_SCHEMA, getBaseInstruction } from '../prompts';
 import { RECENT_SITUATIONS, recentSituations } from '../../../../utils/recentSituations';
 
@@ -239,5 +239,31 @@ describe('the scene line that comes back', () => {
   it('is read back from saved scripts, newest first, without those made with a topic', () => {
     expect(recentSituations([{ sets: [{ situation: '가' }] }, { sets: [{}] }, { sets: [{ situation: '나' }] }])).toEqual(['가', '나']);
     expect(recentSituations(Array.from({ length: 70 }, (_, i) => ({ sets: [{ situation: `${i}` }] })))).toHaveLength(RECENT_SITUATIONS);
+  });
+});
+
+describe('two people who can say the expressions', () => {
+  const forms = (expressions: string[], region: 'north' | 'south' = 'north', language = 'Vietnamese') =>
+    Array.from({ length: 200 }, () => {
+      const d = drawDirectionFor(expressions, language, region, random);
+      const { self, other } = vietnameseCall(d.a, d.b, d.tie, region, d.rough);
+      return [self, other].sort().join(' ');
+    });
+
+  it('are the ones who use those forms of address', () => {
+    expect(new Set(forms(['Mày điên à?', 'bó tay']))).toEqual(new Set(['mày tao']));
+    expect(new Set(forms(['anh nhớ em'], 'south'))).toEqual(new Set(['anh em']));
+    for (const f of forms(['cô ơi'])) expect(f.split(' ')).toContain('cô');
+  });
+  it('fit as many expressions as they can when no two fit all', () => {
+    for (const f of forms(['mày điên à', 'anh nhớ em'])) expect(['mày tao', 'anh em']).toContain(f);
+    for (const f of forms(['mày điên à', 'anh nhớ em', 'em ơi'])) expect(f).toBe('anh em');
+  });
+  it('are anyone when the expressions name nobody', () => {
+    expect(new Set(forms(['bó tay', 'nhanh lên', '눈치 보다'])).size).toBeGreaterThan(8);
+    for (const expressions of [[], ['bó tay'], ['mày điên à']]) {
+      const language = expressions[0] === 'mày điên à' ? 'English' : 'Vietnamese';
+      expect(drawDirectionFor(expressions, language, 'north', seeded(5))).toEqual(drawDirection(language, seeded(5)));
+    }
   });
 });

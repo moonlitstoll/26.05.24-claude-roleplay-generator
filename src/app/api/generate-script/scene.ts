@@ -218,6 +218,30 @@ export function vietnameseCall(
   }
 }
 
+// Words that only fit certain people. Left out: con, mình, bạn, tôi, which have other uses or fit nearly anyone.
+const ADDRESS = /(?<![\p{L}\p{M}])(mày|tao|tớ|cậu|anh|chị|em|cô|chú|bác|dì|ông|bà|cháu|thầy)(?![\p{L}\p{M}])/gu;
+
+/**
+ * Two people who can say the expressions to each other: "mày điên à" goes to friends, not to a driver and a passenger.
+ * Told to change the two itself, the model kept them and forced the words in (trial of 2026-12-12).
+ * When no two people fit every expression, the ones that fit the most.
+ */
+export function drawDirectionFor(expressions: string[], language: string, region: Region, random: Random = Math.random): Direction {
+  const wanted = language !== 'Vietnamese' ? [] : expressions
+    .map(e => [...e.normalize('NFC').toLowerCase().matchAll(ADDRESS)].map(m => m[1]))
+    .filter(words => words.length > 0);
+  const fits = ({ a, b, tie, rough }: Direction) => {
+    const { self, other } = vietnameseCall(a, b, tie, region, rough);
+    return wanted.filter(words => words.every(w => w === self || w === other)).length;
+  };
+  let best = drawDirection(language, random);
+  for (let i = 0; i < 300 && fits(best) < wanted.length; i++) {
+    const next = drawDirection(language, random);
+    if (fits(next) > fits(best)) best = next;
+  }
+  return best;
+}
+
 /** Stands where a typed topic would be; the rules themselves come once, from scenePrompt. */
 export const SCENE_INPUT = '아래 [상황 정하기]에 따라 새로 지어낸 상황';
 

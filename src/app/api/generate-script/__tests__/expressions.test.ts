@@ -23,6 +23,10 @@ describe('asking for the expressions', () => {
     expect(expressionPrompt(['bó tay'], { makesScene: true })).toContain('두 사람의 사이');
     expect(expressionPrompt(['bó tay'])).not.toContain('두 사람의 사이');
   });
+  it('keeps a monologue long however few there are', () => {
+    expect(expressionPrompt(['bó tay'], { monologue: true })).toContain('8~12줄');
+    expect(expressionPrompt(['bó tay'])).not.toContain('8~12줄');
+  });
   it('names what the last try left out', () => {
     expect(expressionPrompt(['bó tay', 'thôi kệ'], { missed: ['thôi kệ'] })).toContain('빠져 있었다. 이번에는 반드시 넣는다: "thôi kệ"');
   });
