@@ -20,6 +20,13 @@
     overflow-wrap: anywhere;
   }
 
+  /* No pull-to-refresh: pulling down at the top of a script by mistake reloaded the app and cut the sound.
+     Same as the script app. Scrolling and the sideways Back swipe are not affected. */
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+
   body {
     @apply bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100;
   }
