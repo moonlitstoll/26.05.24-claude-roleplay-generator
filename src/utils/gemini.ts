@@ -63,13 +63,15 @@ export function classifyGeminiError(error: unknown): GeminiFailure {
 }
 
 /**
- * 2.5 Flash / Flash Lite accept thinkingBudget 0 (no thinking tokens). 2.5 Pro rejects 0, so it is left alone.
- * Used for the word-analysis request only; the dialogue request keeps the model default.
+ * Settings that differ by model.
+ * 3.8 Flash thinks at "medium" unless told otherwise (slower, and thinking is billed); "low" is its lowest level.
+ * It also ignores temperature, and Google asks for it to be left out.
+ * 3.1 Flash Lite already thinks as little as it can, and still follows temperature.
  */
-export function thinkingOffConfig(modelName: string): Record<string, unknown> {
-    return (modelName.includes('2.5') && !modelName.includes('pro'))
-        ? { thinkingConfig: { thinkingBudget: 0 } }
-        : {};
+export function modelTuning(modelName: string, temperature: number): Record<string, unknown> {
+    return modelName === 'gemini-3.8-flash'
+        ? { thinkingConfig: { thinkingLevel: 'low' } }
+        : { temperature };
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

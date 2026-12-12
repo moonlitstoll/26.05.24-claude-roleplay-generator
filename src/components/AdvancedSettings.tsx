@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Settings, X } from 'lucide-react';
 import { useBackLayer } from '../hooks/useBackLayer';
-import { MODELS } from '../constants/models';
+import { MODELS, MODEL_PRICE_HINT } from '../constants/models';
 import {
   VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VOICE_REGIONS, VOICE_REGION_LABEL, VoiceEngine, VoiceRegion,
 } from '../constants/voices';
@@ -274,9 +274,10 @@ export default function AdvancedSettings({
               className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-sm font-bold text-slate-900 dark:text-slate-100"
             >
               {MODELS.map(m => (
-                <option key={m.id} value={m.id}>{m.label}</option>
+                <option key={m.id} value={m.id}>{m.label} · {m.price}</option>
               ))}
             </select>
+            <p className={HINT}>{MODEL_PRICE_HINT}</p>
           </div>
 
           {offlineSupported() && (

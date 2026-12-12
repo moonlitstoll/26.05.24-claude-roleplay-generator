@@ -4,6 +4,7 @@ import {
   generateContentWithRetry,
   parseModelJson,
   classifyGeminiError,
+  modelTuning,
   BadModelOutputError,
   GEMINI_REQUEST_TIMEOUT_MS,
 } from '@/utils/gemini';
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
       generationConfig: {
         responseMimeType: "application/json",
         responseSchema: DIALOGUE_SCHEMA,
-        temperature: 1.2,
+        ...modelTuning(selectedModel, 1.2),
       },
     }, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
 

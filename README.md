@@ -4,7 +4,7 @@ A Next.js-based AI application that generates roleplay scripts and realistic aud
 
 ## Key Features
 
-- **AI Script Generation**: Powered by Gemini 2.5 Flash, generating situation-appropriate dialogues for learning.
+- **AI Script Generation**: Powered by Gemini 3.1 Flash Lite (3.8 Flash selectable), generating situation-appropriate dialogues for learning.
 - **Hybrid TTS Engine**:
   - **Vietnamese**: Uses **Edge TTS** (Natural/Neural) for both Northern and Southern accents, ensuring high-quality, region-specific audio.
   - **English**: Uses **Edge TTS** for natural native pronunciation.
@@ -57,6 +57,6 @@ Open [http://localhost:3000](http://localhost:3000) with your browser.
 
 - **Framework**: Next.js 14 (App Router)
 - **Styling**: Tailwind CSS
-- **AI Model**: Google Gemini 2.5 Flash
+- **AI Model**: Google Gemini 3.1 Flash Lite (default), 3.8 Flash
 - **Audio Processing**: Fluent-ffmpeg, node-edge-tts, google-tts-api
 - **Icons**: Lucide React

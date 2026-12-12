@@ -4,7 +4,7 @@ import {
   generateContentWithRetry,
   parseModelJson,
   classifyGeminiError,
-  thinkingOffConfig,
+  modelTuning,
   GEMINI_REQUEST_TIMEOUT_MS,
 } from '@/utils/gemini';
 import { resolveModel } from '@/constants/models';
@@ -78,9 +78,7 @@ export async function POST(req: NextRequest) {
         responseMimeType: "application/json",
         responseSchema: ANALYSIS_SCHEMA,
         // Analysis explains existing text, so it runs cooler than the creative dialogue request (1.2).
-        temperature: 0.3,
-        // Thinking off: measured 2026-11-18 at 2-3x faster with no drop in analysis quality.
-        ...thinkingOffConfig(selectedModel),
+        ...modelTuning(selectedModel, 0.3),
       },
     }, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
 
