@@ -1,45 +1,97 @@
 // Scripts made without a topic: the model makes up the scene. Left alone it tends to come back to the same few
-// (ordering food, asking the way), so the code adds a loose direction drawn at random and the list of recent scenes.
-// Keep the words here broad. A finished scene in this file would put a fence around what can come up.
+// (ordering food, asking the way), so the code adds a few loose hints drawn at random (materials.ts) and the list of recent scenes.
+import { AREAS, CLOSE_SPEECH, ELDER_SPEECH, KINDS, LOCAL, PURPOSES, type Kind } from './materials';
 
-type Tie =
-  | 'stranger' | 'regular' | 'friend' | 'date' | 'couple' | 'spouse'
-  | 'senior' | 'teacher' | 'sibling' | 'parent' | 'grandparent';
+type Gender = 'male' | 'female';
+export interface Person { age: number; gender: Gender; part?: string }
 
-export interface Person { age: number; gender: 'male' | 'female'; part?: string }
-/** Without `topic` the model picks the area and purpose itself; the two people are always given. */
-export interface Direction { topic?: { area: string; purpose: string }; tie: Tie; a: Person; b: Person; rough: boolean }
+/** Which set of Vietnamese forms of address the two use (see vietnameseCall). */
+type Call =
+  | 'age' | 'friend' | 'plain' | 'lovers' | 'elder' | 'teacher' | 'homeroom' | 'doctor'
+  | 'parent' | 'grandparent' | 'uncle';
+
+interface TieInfo {
+  label: string;
+  call: Call;
+  /** Age of the first person. The second one is `gap` years older, or drawn alone from `ageB` (or `age`). */
+  age: [number, number];
+  gap?: [number, number];
+  ageB?: [number, number];
+  /** Who they are to each other, first and second person. */
+  parts?: [string, string] | ((a: Gender, b: Gender) => [string, string]);
+  /** Drawn this many times as often (1 if unset). */
+  weight?: number;
+  /** How well they know each other: family, lovers and friends are close. Unset: not at all, or only through the job. */
+  known?: 'close' | 'some';
+  /** The tie already says what they do, so no job is drawn. */
+  work?: true;
+}
+
+// Only ties whose forms of address are settled. Police officers and monks were left out for that reason.
+const TIE_INFO = {
+  stranger: { label: '처음 본 사이', call: 'age', age: [20, 60], weight: 2 },
+  regular: { label: '얼굴을 아는 사이', call: 'age', age: [20, 60], known: 'some' },
+  neighbor: { label: '이웃', call: 'age', age: [22, 60], known: 'some' },
+  club: { label: '같은 동호회 회원', call: 'age', age: [20, 55], known: 'some' },
+  parents: { label: '아이가 같은 반인 학부모', call: 'age', age: [30, 43], known: 'some' },
+  // 친구와 또래
+  friend: { label: '동갑 친구', call: 'friend', age: [18, 45], gap: [0, 0], weight: 2, known: 'close' },
+  classmate: { label: '같은 반 학생', call: 'friend', age: [18, 23], gap: [0, 0], known: 'close' },
+  roommate: { label: '동갑 룸메이트', call: 'friend', age: [19, 28], gap: [0, 0], known: 'close' },
+  reunion: { label: '오랜만에 만난 동창', call: 'friend', age: [24, 50], gap: [0, 0], known: 'close' },
+  online: { label: '온라인에서 알게 된 또래', call: 'plain', age: [18, 32], gap: [0, 2] },
+  // 연인과 부부
+  date: { label: '서로 호감을 알아 가는 사이', call: 'lovers', age: [22, 35], gap: [0, 5] },
+  couple: { label: '연인', call: 'lovers', age: [20, 35], gap: [0, 5], known: 'close' },
+  spouse: { label: '부부', call: 'lovers', age: [28, 58], gap: [0, 6], known: 'close' },
+  ex: { label: '헤어진 옛 연인', call: 'lovers', age: [23, 38], gap: [0, 5], known: 'some' },
+  // 가족과 친척
+  sibling: { label: '형제자매', call: 'elder', age: [18, 35], gap: [2, 8], parts: ['동생', '윗형제'], known: 'close' },
+  cousin: { label: '사촌', call: 'elder', age: [18, 35], gap: [2, 10], parts: ['손아래 사촌', '손위 사촌'], known: 'close' },
+  siblingInLaw: {
+    label: '형제자매의 배우자', call: 'elder', age: [20, 36], gap: [3, 10], known: 'some',
+    parts: (a, b) => (a === 'male'
+      ? (b === 'male' ? ['처남', '매형'] : ['시동생', '형수'])
+      : (b === 'male' ? ['처제', '형부'] : ['시누이', '새언니'])),
+  },
+  parent: { label: '부모와 자녀', call: 'parent', age: [18, 35], gap: [23, 33], parts: ['자녀', '부모'], known: 'close' },
+  parentInLaw: {
+    label: '배우자의 부모', call: 'parent', age: [25, 40], gap: [23, 32], known: 'some',
+    parts: (a, b) => (a === 'male' ? ['사위', b === 'male' ? '장인' : '장모'] : ['며느리', b === 'male' ? '시아버지' : '시어머니']),
+  },
+  grandparent: { label: '조부모와 손주', call: 'grandparent', age: [18, 28], gap: [45, 55], parts: ['손주', '조부모'], known: 'close' },
+  uncle: {
+    label: '조카와 삼촌·이모', call: 'uncle', age: [18, 28], gap: [15, 22], known: 'close',
+    parts: (_, b) => ['조카', b === 'male' ? '삼촌, 아버지의 남동생' : '이모, 어머니의 여동생'],
+  },
+  friendParent: { label: '친구의 부모', call: 'age', age: [18, 26], gap: [24, 33], parts: ['자녀의 친구', '친구의 부모'], known: 'some' },
+  // 일과 학교
+  senior: { label: '윗사람과 아랫사람', call: 'elder', age: [22, 38], gap: [5, 14], parts: ['아랫사람', '윗사람'], weight: 2, known: 'some', work: true },
+  coworker: { label: '직장 동료', call: 'age', age: [24, 38], weight: 2, known: 'some' },
+  business: { label: '거래처 담당자끼리', call: 'age', age: [30, 44], known: 'some', work: true },
+  interview: { label: '지원자와 면접관', call: 'elder', age: [22, 32], gap: [5, 14], parts: ['지원자', '면접관'], work: true },
+  schoolSenior: { label: '학교 선후배', call: 'elder', age: [18, 23], gap: [1, 4], parts: ['후배', '선배'], known: 'some' },
+  teacher: { label: '선생님과 제자', call: 'teacher', age: [18, 24], gap: [10, 30], parts: ['제자', '선생님'], known: 'some', work: true },
+  homeroom: { label: '학부모와 아이의 담임', call: 'homeroom', age: [28, 45], ageB: [26, 50], parts: ['학부모', '담임 선생님'], work: true },
+  coach: { label: '회원과 강사', call: 'age', age: [20, 50], ageB: [24, 40], parts: ['회원', '강사'], work: true },
+  // 가게와 서비스
+  shop: { label: '손님과 점원', call: 'age', age: [20, 60], parts: ['손님', '점원'], weight: 2, work: true },
+  landlord: { label: '세입자와 집주인', call: 'age', age: [20, 40], ageB: [35, 60], parts: ['세입자', '집주인'], work: true },
+  doctor: { label: '환자와 의사', call: 'doctor', age: [20, 60], ageB: [30, 58], parts: ['환자', '의사'], work: true },
+  driver: { label: '승객과 기사', call: 'age', age: [20, 60], ageB: [25, 58], parts: ['승객', '기사'], work: true },
+  courier: { label: '받는 사람과 배달 기사', call: 'age', age: [20, 60], ageB: [20, 45], parts: ['받는 사람', '배달 기사'], work: true },
+  repair: { label: '집에 사는 사람과 수리 기사', call: 'age', age: [22, 60], ageB: [24, 58], parts: ['집에 사는 사람', '수리 기사'], work: true },
+  clerk: { label: '민원인과 창구 직원', call: 'age', age: [20, 60], ageB: [24, 55], parts: ['민원인', '창구 직원'], work: true },
+} satisfies Record<string, TieInfo>;
+export type Tie = keyof typeof TIE_INFO;
+export const TIES: Record<Tie, TieInfo> = TIE_INFO;
+const TIE_DRAW = (Object.keys(TIES) as Tie[]).flatMap(tie => Array<Tie>(TIES[tie].weight ?? 1).fill(tie));
+
+/** One extra hint. `who`: the person it is about. */
+export interface Hint { kind: string; word: string; who?: 'A' | 'B' }
+/** Without `topic` there are no hints either: the model picks everything but the two people itself. */
+export interface Direction { topic?: { area: string; purpose: string }; hints: Hint[]; tie: Tie; a: Person; b: Person; rough: boolean }
 export type Region = 'north' | 'south';
-
-export const AREAS = [
-  '장보기', '먹고 마시기', '요리', '몸과 건강', '돈', '사는 집', '이사', '집안일', '일터', '일자리 찾기', '장사와 부업',
-  '이웃과 동네', '연애', '결혼', '가족', '아이 키우기', '친구', '모임과 술자리', '전화와 메시지', '인터넷과 휴대폰',
-  '관공서와 서류', '길과 교통', '오토바이와 차', '배달과 택배', '온라인 쇼핑', '공부와 학교', '외국어', '외모와 옷',
-  '운동', '여행', '명절과 풍습', '경조사', '날씨와 계절', '동물', '취미', '음악과 영상', '고장과 수리', '잃어버린 물건',
-  '안전과 사고', '고향과 추억', '미신과 운세', '앞날의 계획',
-];
-
-export const PURPOSES = [
-  '부탁', '거절', '사과', '따지기', '흥정', '위로', '축하', '자랑', '놀리기', '고민 털어놓기', '조언', '설득', '변명', '소문 나누기',
-  '오해 풀기', '약속 잡기', '약속 바꾸기', '설명해 주기', '걱정', '칭찬', '불평', '의견 다툼', '들킨 비밀', '첫인사', '작별',
-  '제안', '재촉', '감사', '농담', '확인하기', '결정 못 하기', '화해', '경고', '도움 주기',
-];
-
-// `age`: the first person's. `gap`: how many years older the second one is; without it both ages are drawn alone.
-const TIES: Record<Tie, { weight: number; label: string; age: [number, number]; gap?: [number, number]; parts?: [string, string] }> = {
-  stranger: { weight: 5, label: '처음 본 사이', age: [20, 60] },
-  friend: { weight: 3, label: '동갑 친구', age: [18, 45], gap: [0, 0] },
-  senior: { weight: 3, label: '윗사람과 아랫사람', age: [22, 38], gap: [5, 14], parts: ['아랫사람', '윗사람'] },
-  regular: { weight: 2, label: '얼굴을 아는 사이', age: [20, 60] },
-  date: { weight: 1, label: '서로 호감을 알아 가는 사이', age: [22, 35], gap: [0, 5] },
-  couple: { weight: 1, label: '연인', age: [20, 35], gap: [0, 5] },
-  spouse: { weight: 1, label: '부부', age: [28, 58], gap: [0, 6] },
-  teacher: { weight: 1, label: '선생님과 제자', age: [18, 24], gap: [10, 30], parts: ['제자', '선생님'] },
-  sibling: { weight: 1, label: '형제자매', age: [18, 35], gap: [2, 8], parts: ['동생', '윗형제'] },
-  parent: { weight: 1, label: '부모와 자녀', age: [18, 35], gap: [23, 33], parts: ['자녀', '부모'] },
-  grandparent: { weight: 1, label: '조부모와 손주', age: [18, 28], gap: [45, 55], parts: ['손주', '조부모'] },
-};
-const TIE_DRAW = (Object.keys(TIES) as Tie[]).flatMap(tie => Array<Tie>(TIES[tie].weight).fill(tie));
 
 // One script in five gets only the two people. Even then they are drawn here: left to itself the model mixed up
 // its own forms of address (a son calling himself "em" to his mother, trial of 2026-12-12).
@@ -49,21 +101,54 @@ type Random = () => number;
 const between = ([min, max]: [number, number], random: Random) => min + Math.floor(random() * (max - min + 1));
 const oneOf = <T,>(list: readonly T[], random: Random): T => list[Math.floor(random() * list.length)];
 
-/** Two people for the next scene and, four times in five, a loose direction. */
-export function drawDirection(random: Random = Math.random): Direction {
+/**
+ * One extra hint, or two one time in three, that fit these two people and never share a group.
+ * With up to three the model squeezed them all in and the story stopped making sense (3 of 12, trial of 2026-12-12).
+ */
+function drawHints(language: string, tie: Tie, a: Person, b: Person, random: Random): Hint[] {
+  const { known, work } = TIES[tie];
+  let left: [string, Kind][] = [
+    ...Object.entries(KINDS),
+    ['현지 생활', { group: 'stuff', words: LOCAL[language === 'English' ? 'English' : 'Vietnamese'] }],
+  ];
+  const wanted = random() < 1 / 3 ? 2 : 1;
+  const hints: Hint[] = [];
+  while (hints.length < wanted) {
+    const who = random() < 0.5 ? 'A' : 'B';
+    const [self, other] = who === 'A' ? [a, b] : [b, a];
+    const fitting = left.filter(([kind]) =>
+      (kind !== '지난 일' || known) && (kind !== '직업' || (!work && self.age >= 24 && self.age <= 60)));
+    const [kind, { group, personal, words }] = oneOf(fitting, random);
+    const speech = kind !== '말투' ? [] : [
+      ...(known === 'close' ? CLOSE_SPEECH : []),
+      ...(known && self.age > other.age ? ELDER_SPEECH : []),
+    ];
+    hints.push({ kind, word: oneOf([...words, ...speech], random), who: personal && who });
+    left = left.filter(([, k]) => k.group !== group);
+  }
+  return hints;
+}
+
+/** Two people for the next scene and, four times in five, loose hints. */
+export function drawDirection(language = 'Vietnamese', random: Random = Math.random): Direction {
   const tie = oneOf(TIE_DRAW, random);
-  const { age, gap, parts } = TIES[tie];
+  const { call, age, gap, ageB: ownAgeB, parts } = TIES[tie];
   const ageA = between(age, random);
-  const ageB = gap ? ageA + between(gap, random) : between(age, random);
+  const ageB = gap ? ageA + between(gap, random) : between(ownAgeB ?? age, random);
   // anh/em between lovers: a man and a woman, the man not younger.
-  const lovers = tie === 'couple' || tie === 'date' || tie === 'spouse';
-  const gender = (): Person['gender'] => (random() < 0.5 ? 'male' : 'female');
-  let a: Person = { age: ageA, gender: lovers ? 'female' : gender(), part: parts?.[0] };
-  let b: Person = { age: ageB, gender: lovers ? 'male' : gender(), part: parts?.[1] };
+  const gender = (): Gender => (random() < 0.5 ? 'male' : 'female');
+  const [genderA, genderB]: Gender[] = call === 'lovers' ? ['female', 'male'] : [gender(), gender()];
+  const [partA, partB] = (typeof parts === 'function' ? parts(genderA, genderB) : parts) ?? [];
+  let a: Person = { age: ageA, gender: genderA, part: partA };
+  let b: Person = { age: ageB, gender: genderB, part: partB };
   // Either one may speak first.
   if (random() < 0.5) [a, b] = [b, a];
-  const topic = random() < FREE_SHARE ? undefined : { area: oneOf(AREAS, random), purpose: oneOf(PURPOSES, random) };
-  return { topic, tie, a, b, rough: random() < 0.5 };
+  const free = random() < FREE_SHARE;
+  return {
+    topic: free ? undefined : { area: oneOf(AREAS, random), purpose: oneOf(PURPOSES, random) },
+    hints: free ? [] : drawHints(language, tie, a, b, random),
+    tie, a, b, rough: random() < 0.5,
+  };
 }
 
 /**
@@ -82,15 +167,29 @@ export function vietnameseCall(
   const brotherSister = (m: boolean) => (m ? 'anh' : 'chị');
   const uncleAunt = (m: boolean) => (m ? 'chú' : 'cô');
 
-  switch (tie) {
+  const byAge = () => {
+    if (older >= 30) return { self: young, other: 'bác' };
+    if (older >= 15) return { self: young, other: uncleAunt(male) };
+    if (older >= 3) return { self: 'em', other: brotherSister(male) };
+    if (older > -3) {
+      return Math.min(self.age, other.age) < 30 ? { self: 'mình', other: 'bạn' } : { self: 'tôi', other: brotherSister(male) };
+    }
+    if (older > -15) return { self: brotherSister(selfMale), other: 'em' };
+    if (older > -30) return { self: uncleAunt(selfMale), other: young };
+    return { self: 'bác', other: young };
+  };
+
+  switch (TIES[tie].call) {
+    case 'age':
+      return byAge();
     case 'friend':
       if (rough) return { self: 'tao', other: 'mày' };
       return south ? { self: 'mình', other: 'bạn' } : { self: 'tớ', other: 'cậu' };
-    case 'date':
-    case 'couple':
-    case 'spouse':
+    case 'plain':
+      return { self: 'mình', other: 'bạn' };
+    case 'lovers':
       return selfMale ? { self: 'anh', other: 'em' } : { self: 'em', other: 'anh' };
-    case 'sibling':
+    case 'elder': // by rank, whatever the years between them
       return older > 0
         ? { self: 'em', other: brotherSister(male) }
         : { self: brotherSister(selfMale), other: 'em' };
@@ -98,6 +197,12 @@ export function vietnameseCall(
       return older > 0
         ? { self: 'em', other: male ? 'thầy' : 'cô' }
         : { self: selfMale ? 'thầy' : 'cô', other: 'em' };
+    case 'homeroom':
+      return { self: 'tôi', other: self.part === '학부모' ? (male ? 'thầy' : 'cô') : brotherSister(male) };
+    case 'doctor':
+      // The patient says "doctor", and "tôi" unless clearly younger. The doctor goes by age, but never mình/bạn.
+      if (other.part === '의사') return { self: older >= 3 ? byAge().self : 'tôi', other: 'bác sĩ' };
+      return Math.abs(older) < 3 ? { self: 'tôi', other: brotherSister(male) } : byAge();
     case 'parent':
       return older > 0
         ? { self: 'con', other: male ? father : 'mẹ' }
@@ -106,18 +211,11 @@ export function vietnameseCall(
       return older > 0
         ? { self: young, other: male ? 'ông' : 'bà' }
         : { self: selfMale ? 'ông' : 'bà', other: young };
+    case 'uncle': // the father's younger brother, the mother's younger sister
+      return older > 0
+        ? { self: young, other: male ? 'chú' : 'dì' }
+        : { self: selfMale ? 'chú' : 'dì', other: young };
   }
-
-  // Everyone else goes by the age gap.
-  if (older >= 30) return { self: young, other: 'bác' };
-  if (older >= 15) return { self: young, other: uncleAunt(male) };
-  if (older >= 3) return { self: 'em', other: brotherSister(male) };
-  if (older > -3) {
-    return Math.min(self.age, other.age) < 30 ? { self: 'mình', other: 'bạn' } : { self: 'tôi', other: brotherSister(male) };
-  }
-  if (older > -15) return { self: brotherSister(selfMale), other: 'em' };
-  if (older > -30) return { self: uncleAunt(selfMale), other: young };
-  return { self: 'bác', other: young };
 }
 
 /** Stands where a typed topic would be; the rules themselves come once, from scenePrompt. */
@@ -125,7 +223,7 @@ export const SCENE_INPUT = '아래 [상황 정하기]에 따라 새로 지어낸
 
 /** The part of the request that asks for a new scene. `recent`: scenes made before, newest first. */
 export function scenePrompt(
-  { topic, tie, a, b, rough }: Direction, recent: string[], language: string, region: Region = 'north',
+  { topic, hints, tie, a, b, rough }: Direction, recent: string[], language: string, region: Region = 'north',
 ): string {
   const vietnamese = language === 'Vietnamese';
   const who = (p: Person) => `${p.age}세 ${p.gender === 'male' ? '남성' : '여성'}${p.part ? `(${p.part})` : ''}`;
@@ -135,23 +233,23 @@ export function scenePrompt(
     '대화가 시작될 구체적인 까닭이 있어야 한다: 바라는 것, 전할 소식, 궁금한 일, 우스운 일, 곤란한 일처럼 무엇이든 좋다. 우연히 마주쳐 안부나 덕담만 나누는 장면은 쓰지 않는다. 맨 먼저 떠오르는 흔한 상황은 버리고 다른 것을 고르되, 억지로 별나게 꾸미지 않는다.',
     '분위기는 자유다. 다정해도, 웃겨도, 다투어도 된다. 사과나 항의 쪽으로만 몰지 않고, 끝에서 꼭 좋게 마무리하지 않아도 된다.',
     topic
-      ? `이번 방향: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}". 방향은 실마리일 뿐이다. 서로 어울리지 않거나 더 좋은 상황이 떠오르면 바꾸거나 버려도 된다.`
-      : '이번에는 정해 준 방향이 없다. 생활 분야와 용건을 모두 자유롭게 정한다.',
-    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 지키고, 하는 일과 성격은 상황에 맞게 정한다.`,
+      ? `이번 실마리: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}"${hints.map(h => `, ${h.who ? `${h.who}의 ` : ''}${h.kind}: "${h.word}"`).join('')}. 실마리는 이야기를 떠올리는 데만 쓴다. 이야기의 중심이 될 것을 하나 고르고, 거기에 저절로 이어지는 것만 더한다. 나머지는 대사에도 제목에도 넣지 않는다. 실마리를 다 쓰는 것보다 앞뒤가 맞는 것이 중요하다.`
+      : '이번에는 정해 준 실마리가 없다. 생활 분야와 용건을 모두 자유롭게 정한다.',
+    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 지키고, 나머지는 그 나이의 생활에 맞게 정한다. 실마리가 두 사람의 나이나 사이와 어긋나면 실마리를 버린다.`,
   ];
   if (vietnamese) {
     const ab = vietnameseCall(a, b, tie, region, rough);
     const ba = vietnameseCall(b, a, tie, region, rough);
     rules.push(
-      `호칭: A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 한다. B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 끝까지 바꾸지 않는다. 의사(bác sĩ)처럼 직업으로 부르는 것이 자연스러운 상대만 그렇게 부른다.`,
-      `말씨: ${region === 'south' ? '남부(호찌민)' : '북부(하노이)'} 말로 통일하고 다른 지역 말을 섞지 않는다.`,
+      `호칭: A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 한다. B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 처음 말을 걸 때부터 끝까지 바꾸지 않는다. 의사(bác sĩ)처럼 직업으로 부르는 것이 자연스러운 상대만 그렇게 부른다.`,
+      `말씨: ${region === 'south' ? '남부(호찌민)' : '북부(하노이)'} 말로 통일하고 다른 지역 말을 섞지 않는다.${region === 'south' ? ' 공손한 대답은 Vâng이 아니라 Dạ로 한다.' : ''}`,
       '번역에는 호칭을 베트남어 그대로 남기지 않는다. 한국 사람이 그 사이에서 쓰는 말로 옮기거나 뺀다.',
     );
   }
   if (recent.length > 0) {
     rules.push(`최근에 나온 상황은 아래와 같다. 장소나 용건이 이것들과 비슷한 상황은 쓰지 않는다.\n${recent.map(r => `      - ${r}`).join('\n')}`);
   }
-  rules.push('`situation`: 지어낸 상황을 저장 목록의 제목으로 쓸 한국어 한 줄. 무슨 일인지 바로 알 수 있게 용건을 중심으로 25자 안쪽으로 짧게 쓴다. 나라 이름은 넣지 않고, 따옴표와 마침표는 붙이지 않는다.');
+  rules.push('`situation`: 지어낸 상황을 저장 목록의 제목으로 쓸 한국어 한 줄. 무슨 일인지 바로 알 수 있게 용건을 중심으로 25자 안쪽으로 짧게 쓴다. 대화에 나온 일만 적고, 그 나라 물건이나 명절을 한국 것으로 바꿔 부르지 않는다. 나라 이름은 넣지 않고, 따옴표와 마침표는 붙이지 않는다.');
 
   return `
     **[상황 정하기]**

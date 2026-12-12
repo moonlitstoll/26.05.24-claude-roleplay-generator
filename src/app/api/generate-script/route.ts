@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
 
     const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (makesScene ? scenePrompt(drawDirection(), recentSituations, language, region) : '');
+      + (makesScene ? scenePrompt(drawDirection(language), recentSituations, language, region) : '');
 
     const data = await generateContentWithRetry(model, prompt, {
       validate: (result) => {

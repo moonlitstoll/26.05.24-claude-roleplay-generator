@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { AREAS, Direction, PURPOSES, Person, cleanSituation, drawDirection, isMixed, scenePrompt, vietnameseCall } from '../scene';
+import { AREAS, CLOSE_SPEECH, ELDER_SPEECH, KINDS, LOCAL, PURPOSES } from '../materials';
+import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, isMixed, scenePrompt, vietnameseCall } from '../scene';
 import { SCENE_DIALOGUE_SCHEMA, getBaseInstruction } from '../prompts';
 import { RECENT_SITUATIONS, recentSituations } from '../../../../utils/recentSituations';
 
@@ -11,18 +12,20 @@ const seeded = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 const random = seeded(1);
-const DRAWS = Array.from({ length: 4000 }, () => drawDirection(random));
+const DRAWS = Array.from({ length: 12000 }, (_, i) => drawDirection(i % 2 ? 'English' : 'Vietnamese', random));
 const TOPICS = DRAWS.flatMap(d => d.topic ?? []);
 const count = (list: string[]) => list.reduce<Record<string, number>>((m, k) => { m[k] = (m[k] ?? 0) + 1; return m; }, {});
 
 describe('the direction drawn for a script without a topic', () => {
   it('holds only broad words, no finished scene', () => {
-    for (const word of [...AREAS, ...PURPOSES]) {
-      expect(word.length).toBeLessThanOrEqual(10);
-      expect(word).not.toMatch(/다$/);
+    for (const words of [AREAS, PURPOSES, CLOSE_SPEECH, ELDER_SPEECH, ...Object.values(LOCAL), ...Object.values(KINDS).map(k => k.words)]) {
+      for (const word of words) {
+        expect(word.length).toBeLessThanOrEqual(12);
+        expect(word).not.toMatch(/다$/);
+      }
+      expect(new Set(words).size).toBe(words.length);
     }
-    expect(new Set(AREAS).size).toBe(AREAS.length);
-    expect(new Set(PURPOSES).size).toBe(PURPOSES.length);
+    for (const { words } of Object.values(KINDS)) expect(words.length).toBeGreaterThanOrEqual(20);
   });
 
   it('leaves the model free about one time in five', () => {
@@ -37,7 +40,7 @@ describe('the direction drawn for a script without a topic', () => {
       const even = TOPICS.length / words.length;
       expect(Object.keys(times)).toHaveLength(words.length);
       expect(Math.min(...Object.values(times))).toBeGreaterThan(even * 0.5);
-      expect(Math.max(...Object.values(times))).toBeLessThan(even * 1.5);
+      expect(Math.max(...Object.values(times))).toBeLessThan(even * 1.6);
     }
   });
 
@@ -51,8 +54,8 @@ describe('the direction drawn for a script without a topic', () => {
 
   it('changes ages, ties and who speaks first', () => {
     const ties = count(DRAWS.map(d => d.tie));
-    expect(Object.keys(ties)).toHaveLength(11);
-    expect(Math.max(...Object.values(ties))).toBeLessThan(DRAWS.length * 0.3);
+    expect(Object.keys(ties)).toHaveLength(Object.keys(TIES).length);
+    expect(Math.max(...Object.values(ties))).toBeLessThan(DRAWS.length * 0.08);
     const ages = DRAWS.flatMap(d => [d.a.age, d.b.age]);
     expect(Math.min(...ages)).toBe(18);
     expect(Math.max(...ages)).toBeGreaterThan(75);
@@ -62,8 +65,45 @@ describe('the direction drawn for a script without a topic', () => {
   });
 });
 
+describe('the extra hints', () => {
+  const group = (kind: string) => (kind === '현지 생활' ? 'stuff' : KINDS[kind].group);
+  const person = (d: Direction, who?: 'A' | 'B') => (who === 'A' ? [d.a, d.b] : [d.b, d.a]);
+
+  it('are one or sometimes two, never of the same group, and none when the model is left free', () => {
+    const sizes = count(DRAWS.filter(d => d.topic).map(d => `${d.hints.length}`));
+    expect(Object.keys(sizes).sort()).toEqual(['1', '2']);
+    expect(sizes['2'] / TOPICS.length).toBeGreaterThan(0.3);
+    expect(sizes['2'] / TOPICS.length).toBeLessThan(0.37);
+    for (const { topic, hints } of DRAWS) {
+      if (!topic) expect(hints).toEqual([]);
+      expect(new Set(hints.map(h => group(h.kind))).size).toBe(hints.length);
+      for (const h of hints) expect(Boolean(h.who)).toBe(Boolean(KINDS[h.kind]?.personal));
+    }
+  });
+  it('use every kind and every word', () => {
+    const hints = DRAWS.flatMap(d => d.hints);
+    expect(new Set(hints.map(h => h.kind)).size).toBe(Object.keys(KINDS).length + 1);
+    const seen = new Set(hints.map(h => `${h.kind}|${h.word}`));
+    for (const [kind, { words }] of Object.entries(KINDS)) for (const word of words) expect(seen).toContain(`${kind}|${word}`);
+    for (const word of Object.values(LOCAL).flat()) expect(seen).toContain(`현지 생활|${word}`);
+  });
+  it('fit the two people and the language', () => {
+    for (const [i, d] of DRAWS.entries()) {
+      for (const { kind, word, who } of d.hints) {
+        const [self, other] = person(d, who);
+        const { known, work } = TIES[d.tie];
+        if (kind === '직업') expect([work, self.age >= 24 && self.age <= 60]).toEqual([undefined, true]);
+        if (kind === '지난 일') expect(known).toBeTruthy();
+        if (CLOSE_SPEECH.includes(word)) expect(known).toBe('close');
+        if (ELDER_SPEECH.includes(word)) expect([Boolean(known), self.age > other.age]).toEqual([true, true]);
+        if (kind === '현지 생활') expect(LOCAL[i % 2 ? 'English' : 'Vietnamese']).toContain(word);
+      }
+    }
+  });
+});
+
 describe('Vietnamese address', () => {
-  const p = (age: number, gender: Person['gender']): Person => ({ age, gender });
+  const p = (age: number, gender: Person['gender'], part?: string): Person => ({ age, gender, part });
   const call = (a: Person, b: Person, tie: Direction['tie'] = 'stranger') => {
     const x = vietnameseCall(a, b, tie);
     return `${x.self} → ${x.other}`;
@@ -86,6 +126,31 @@ describe('Vietnamese address', () => {
     expect(call(p(40, 'female'), p(20, 'male'), 'teacher')).toBe('cô → em');
     expect(call(p(25, 'female'), p(25, 'male'), 'friend')).toBe('tớ → cậu');
   });
+  it('follows rank, not years, between relatives and at school or work', () => {
+    expect(call(p(22, 'male'), p(23, 'female'), 'schoolSenior')).toBe('em → chị');
+    expect(call(p(22, 'male'), p(24, 'male'), 'cousin')).toBe('em → anh');
+    expect(call(p(30, 'female'), p(24, 'male'), 'siblingInLaw')).toBe('chị → em');
+    expect(call(p(36, 'male'), p(24, 'female'), 'interview')).toBe('anh → em');
+    expect(call(p(22, 'male'), p(40, 'female'), 'uncle')).toBe('cháu → dì');
+    expect(call(p(40, 'male'), p(22, 'female'), 'uncle')).toBe('chú → cháu');
+    expect(call(p(28, 'female'), p(55, 'female'), 'parentInLaw')).toBe('con → mẹ');
+    expect(call(p(55, 'male'), p(28, 'male'), 'parentInLaw')).toBe('bố → con');
+  });
+  it('calls doctors and class teachers by their work', () => {
+    expect(call(p(22, 'male', '환자'), p(45, 'male', '의사'), 'doctor')).toBe('cháu → bác sĩ');
+    expect(call(p(60, 'male', '환자'), p(35, 'female', '의사'), 'doctor')).toBe('tôi → bác sĩ');
+    expect(call(p(35, 'female', '의사'), p(60, 'male', '환자'), 'doctor')).toBe('cháu → chú');
+    expect(call(p(29, 'female', '환자'), p(30, 'female', '의사'), 'doctor')).toBe('tôi → bác sĩ');
+    expect(call(p(30, 'female', '의사'), p(29, 'female', '환자'), 'doctor')).toBe('tôi → chị');
+    expect(call(p(35, 'female', '학부모'), p(28, 'male', '담임 선생님'), 'homeroom')).toBe('tôi → thầy');
+    expect(call(p(28, 'male', '담임 선생님'), p(35, 'female', '학부모'), 'homeroom')).toBe('tôi → chị');
+  });
+  it('names each relative rightly for who they are', () => {
+    const names = (tie: Tie) => new Set(DRAWS.filter(d => d.tie === tie)
+      .map(d => [d.a, d.b].sort((x, y) => x.age - y.age).map(x => `${x.gender === 'male' ? '남' : '여'} ${x.part}`).join(' / ')));
+    expect(names('siblingInLaw')).toEqual(new Set(['남 처남 / 남 매형', '남 시동생 / 여 형수', '여 처제 / 남 형부', '여 시누이 / 여 새언니']));
+    expect(names('parentInLaw')).toEqual(new Set(['남 사위 / 남 장인', '남 사위 / 여 장모', '여 며느리 / 남 시아버지', '여 며느리 / 여 시어머니']));
+  });
   it('uses southern forms for the southern accent, and tao/mày between rough friends', () => {
     expect(vietnameseCall(p(25, 'male'), p(45, 'male'), 'stranger', 'south')).toEqual({ self: 'con', other: 'chú' });
     expect(vietnameseCall(p(20, 'female'), p(48, 'male'), 'parent', 'south')).toEqual({ self: 'con', other: 'ba' });
@@ -99,7 +164,10 @@ describe('Vietnamese address', () => {
       const ba = vietnameseCall(b, a, tie, region, rough);
       expect(`${ab.self}${ab.other}`).not.toContain('또는');
       // What one is called is what they call themselves; people of the same age use a set of their own.
-      if (tie === 'friend') expect([ab, ba]).toEqual([ba, ab]);
+      const kind = TIES[tie].call;
+      if (kind === 'friend' || kind === 'plain') expect(ab).toEqual(ba);
+      else if (kind === 'homeroom') expect([ab.self, ba.self]).toEqual(['tôi', 'tôi']);
+      else if (kind === 'doctor') expect([ab.other, ba.other]).toContain('bác sĩ');
       else if (ab.self === 'mình') expect([ab.other, ba.self, ba.other]).toEqual(['bạn', 'mình', 'bạn']);
       else if (ab.self === 'tôi') expect([ba.self, ab.other, ba.other]).toEqual(['tôi', b.gender === 'male' ? 'anh' : 'chị', a.gender === 'male' ? 'anh' : 'chị']);
       else expect([ab.other, ba.other]).toEqual([ba.self, ab.self]);
@@ -110,29 +178,34 @@ describe('Vietnamese address', () => {
 describe('the request for a new scene', () => {
   const direction: Direction = {
     topic: { area: '이웃과 동네', purpose: '부탁' }, tie: 'stranger', a: { age: 27, gender: 'female' }, b: { age: 48, gender: 'male' }, rough: false,
+    hints: [{ kind: '장소', word: '옥상' }, { kind: '기분', word: '민망함', who: 'B' }],
   };
+  const free = { ...direction, topic: undefined, hints: [] };
   it('gives the direction as a hint, and the address only for Vietnamese', () => {
     const vi = scenePrompt(direction, [], 'Vietnamese');
-    expect(vi).toContain('생활 분야는 "이웃과 동네", 대화에서 하는 일은 "부탁". 방향은 실마리일 뿐이다.');
+    expect(vi).toContain('생활 분야는 "이웃과 동네", 대화에서 하는 일은 "부탁", 장소: "옥상", B의 기분: "민망함". 실마리는');
+    expect(vi).toContain('어긋나면 실마리를 버린다');
     expect(vi).toContain('A는 27세 여성, B는 48세 남성. 사이: 처음 본 사이.');
     expect(vi).toContain('A는 자기를 cháu, 상대를 chú라고 한다. B는 자기를 chú, 상대를 cháu라고 한다.');
     expect(vi).toContain('북부(하노이) 말로 통일');
     const south = scenePrompt(direction, [], 'Vietnamese', 'south');
     expect(south).toContain('A는 자기를 con, 상대를 chú라고 한다.');
     expect(south).toContain('남부(호찌민) 말로 통일');
+    expect(south).toContain('Vâng이 아니라 Dạ');
+    expect(vi).not.toContain('Vâng');
     expect(vi).not.toContain('최근에 나온 상황');
     expect(scenePrompt(direction, [], 'English')).not.toContain('호칭');
   });
   it('lists the recent scenes, with or without a direction', () => {
-    for (const d of [direction, { ...direction, topic: undefined }]) {
+    for (const d of [direction, free]) {
       expect(scenePrompt(d, ['가 상황', '나 상황'], 'Vietnamese')).toContain('쓰지 않는다.\n      - 가 상황\n      - 나 상황\n');
     }
   });
   it('gives the people and the address even without a direction', () => {
-    const free = scenePrompt({ ...direction, topic: undefined }, [], 'Vietnamese');
-    expect(free).toContain('모두 자유롭게 정한다');
-    expect(free).toContain('A는 자기를 cháu, 상대를 chú라고 한다.');
-    expect(free).not.toContain('이번 방향');
+    const text = scenePrompt(free, [], 'Vietnamese');
+    expect(text).toContain('모두 자유롭게 정한다');
+    expect(text).toContain('A는 자기를 cháu, 상대를 chú라고 한다.');
+    expect(text).not.toContain('이번 실마리');
   });
   it('sets the scene in a country of that language', () => {
     expect(scenePrompt(direction, [], 'Vietnamese')).toContain('무대는 한국이 아니라 베트남이고');
