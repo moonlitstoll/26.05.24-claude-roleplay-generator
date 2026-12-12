@@ -13,6 +13,7 @@ import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } 
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { addPasted, readClipboard } from '../utils/pasteText';
 import { FAVORITES_KEY, decodeFavorites, toggleFavorite } from '../utils/savedList';
+import { recentSituations } from '../utils/recentSituations';
 import { sessionTitle } from '../utils/sessionTitle';
 import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
 import {
@@ -1074,19 +1075,20 @@ export default function Home() {
       setProgress('대본 쓰는 중…');
 
       // Stage 1: lines + translation only, so the script can be shown and voiced right away.
-      const data = await postJsonWithRetry<{ script: ScriptItem[]; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
+      const data = await postJsonWithRetry<{ script: ScriptItem[]; situation?: string; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
         '/api/generate-script',
         {
           input, language: lang,
           count: mode === 'analysis' ? 0 : turnCount,
           mode, apiKey,
           model: modelType,
+          recentSituations: recentSituations(historyRef.current),
         },
         {
           onRetry: (info: RetryInfo) => setProgress(`다시 시도 중 (${FAIL_REASON_LABEL[info.reason]})…`),
         }
       );
-      const { script, speakers } = data;
+      const { script, speakers, situation } = data;
 
       const scriptWithIndices: ScriptItem[] = script.map((item: ScriptItem) => {
         const who = speakers?.[item.speaker];
@@ -1099,6 +1101,7 @@ export default function Home() {
         script: scriptWithIndices,
         timestamp: new Date(),
         input: input || "Random Topic",
+        situation,
       });
 
       activeSetIdRef.current = setId;

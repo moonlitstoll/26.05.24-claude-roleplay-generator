@@ -11,6 +11,8 @@ import {
 import { resolveModel } from '@/constants/models';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
+import { pickSituation, situationPrompt } from './situations';
+import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 
 export const maxDuration = 60;
 
@@ -22,6 +24,8 @@ const RequestSchema = z.object({
   model: z.string().optional().default(''),
   accentMode: z.string().default('all-standard'),
   mode: z.enum(['roleplay', 'analysis']).default('roleplay'),
+  // Scenes of the last scripts made without a topic, newest first. They are not picked again.
+  recentSituations: z.array(z.string().max(200)).max(RECENT_SITUATIONS).default([]),
 });
 
 interface DialogueResult {
@@ -49,7 +53,7 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    const { input, language, count, apiKey, model: modelName, mode } = parsed.data;
+    const { input, language, count, apiKey, model: modelName, mode, recentSituations } = parsed.data;
     const selectedModel = resolveModel(modelName);
 
     console.log('[API] Script request:', { input, language, count, selectedModel });
@@ -77,7 +81,11 @@ export async function POST(req: NextRequest) {
     }, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
 
     const isInputEmpty = !input || input.trim() === '';
-    const promptInput = isInputEmpty
+    // A conversation without a topic gets a scene from the list; a monologue keeps the open request below.
+    const picked = isInputEmpty && mode === 'roleplay' && count > 0 ? pickSituation(recentSituations) : null;
+    const promptInput = picked
+      ? situationPrompt(picked, language)
+      : isInputEmpty
       ? "Generate a random common day-to-day scenario or a creative conflict. It is perfectly fine to use textbook topics (like ordering food, asking for directions, returning an item), BUT the dialogue MUST focus heavily on highly authentic, real-world native conversational expressions, slang, and natural flow."
       : input;
 
@@ -99,7 +107,7 @@ export async function POST(req: NextRequest) {
       .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
       .filter(line => line.text);
 
-    return NextResponse.json({ ...data, script });
+    return NextResponse.json({ ...data, script, situation: picked?.scene });
   } catch (error: unknown) {
     const failure = classifyGeminiError(error);
     console.error(`[API] Error generating script (${failure.reason}):`, failure.message);

@@ -25,6 +25,8 @@ export interface GeneratedSet {
   script: ScriptItem[];
   timestamp: Date;
   input: string;
+  // The scene picked when no topic was typed. Unset with a topic, and in sessions saved before 2026-12-12.
+  situation?: string;
 }
 
 // Map of segmentIndex -> Blob URL
