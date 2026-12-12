@@ -17,6 +17,7 @@ export interface TransportLook {
 const SMALL_BTN = 'flex items-center justify-center shrink-0 min-w-[min(9vw,44px)] min-h-[min(11vw,44px)]';
 const REPEAT_COLOR: Record<RepeatMode, string> = {
   all: 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800',
+  favorites: 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800',
   session: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800',
   sentence: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800',
 };
@@ -43,6 +44,7 @@ const FLOAT_DISC = 'select-none touch-manipulation relative flex items-center ju
 const FLOAT_PLAIN = `${FLOAT_DISC} bg-slate-900 text-white dark:bg-white dark:text-slate-900`;
 const FLOAT_REPEAT: Record<RepeatMode, string> = {
   all: `${FLOAT_DISC} bg-indigo-500 text-white`,
+  favorites: `${FLOAT_DISC} bg-rose-500 text-white`,
   session: `${FLOAT_DISC} bg-emerald-500 text-white`,
   sentence: `${FLOAT_DISC} bg-amber-500 text-white`,
 };

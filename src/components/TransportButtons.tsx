@@ -32,9 +32,10 @@ export interface Transport {
 }
 
 const REPEAT_TEXT: Record<RepeatMode, { tag: string; label: string }> = {
-  all: { tag: '전체', label: '반복: 저장된 롤플레이 모두 이어 듣기. 누르면 이 롤플레이만' },
-  session: { tag: '1편', label: '반복: 이 롤플레이만. 누르면 한 문장만' },
-  sentence: { tag: '1문장', label: '반복: 한 문장만. 누르면 모두 이어 듣기' },
+  all: { tag: '전체', label: '반복: 전체 대본. 누르면 즐겨찾기만' },
+  favorites: { tag: '즐겨찾기', label: '반복: 즐겨찾기만. 누르면 이 대본만' },
+  session: { tag: '이 대본', label: '반복: 이 대본만. 누르면 한 문장만' },
+  sentence: { tag: '1문장', label: '반복: 한 문장만. 누르면 전체 대본' },
 };
 
 function analysisLabel(t: Transport) {
@@ -50,14 +51,14 @@ function AnalysisButton({ look, t }: { look: TransportLook; t: Transport }) {
   );
 }
 
-// Tap = one line, hold = one roleplay.
+// Tap = one line, hold = one script.
 function StepButton({ dir, look, t }: { dir: -1 | 1; look: TransportLook; t: Transport }) {
   const hold = useHoldButton(dir < 0 ? t.onPrev : t.onNext, dir < 0 ? t.onPrevRoleplay : t.onNextRoleplay);
   const Icon = dir < 0 ? SkipBack : SkipForward;
   return (
     <button
       {...hold}
-      aria-label={dir < 0 ? '이전 문장 (길게 누르면 이전 롤플레이)' : '다음 문장 (길게 누르면 다음 롤플레이)'}
+      aria-label={dir < 0 ? '이전 문장 (길게 누르면 이전 대본)' : '다음 문장 (길게 누르면 다음 대본)'}
       style={{ WebkitTouchCallout: 'none' }}
       className={look.step}
     >

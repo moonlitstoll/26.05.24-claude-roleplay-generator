@@ -4,10 +4,11 @@ import React, { useMemo, useState } from 'react';
 import { MessageCircle, Search, Star, Trash2 } from 'lucide-react';
 import { SavedSession } from '../utils/storage';
 import { hasVoice, lineCount } from '../utils/playlist';
-import { listForScreen } from '../utils/savedList';
+import { findByTitle } from '../utils/savedList';
 import { sessionTitle } from '../utils/sessionTitle';
 
 export interface SavedListProps {
+  /** In the order to show. The same order plays (orderSaved). */
   history: SavedSession[];
   activeId?: string;
   favorites: string[];
@@ -88,7 +89,7 @@ function SavedRow({ session, active, favorite, onOpen, onToggleFavorite, onDelet
 // Memoized: the page re-renders several times a second while something plays.
 export default React.memo(function SavedList({ history, activeId, favorites, onOpen, onToggleFavorite, onDelete }: SavedListProps) {
   const [query, setQuery] = useState('');
-  const shown = useMemo(() => listForScreen(history, favorites, query), [history, favorites, query]);
+  const shown = useMemo(() => findByTitle(history, query), [history, query]);
 
   return (
     <>

@@ -12,13 +12,13 @@ import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStor
 import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { addPasted, readClipboard } from '../utils/pasteText';
-import { FAVORITES_KEY, decodeFavorites, toggleFavorite } from '../utils/savedList';
+import { FAVORITES_KEY, RECENT_KEY, decodeIds, orderSaved, toggleFavorite, touchRecent } from '../utils/savedList';
 import { recentSituations } from '../utils/recentSituations';
 import { sessionTitle } from '../utils/sessionTitle';
 import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
 import {
-  DEFAULT_LINE_GAP, LineGap, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
-  nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistPosition, sessionAudio, sessionMergeKey,
+  DEFAULT_LINE_GAP, LineGap, NO_FAVORITES_NOTICE, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
+  nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistFor, playlistPosition, playsOn, sessionAudio, sessionMergeKey,
 } from '../utils/playlist';
 import { lineStart, spotAt, trackLength } from '../utils/seek';
 import { usePlaybackReducer } from '../hooks/usePlaybackReducer';
@@ -148,6 +148,9 @@ export default function Home() {
   const [history, setHistory] = useState<SavedSession[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [recent, setRecent] = useState<string[]>([]);
+  // The list on screen and what plays next are this one order.
+  const ordered = React.useMemo(() => orderSaved(history, favorites, recent), [history, favorites, recent]);
   const [showHistory, setShowHistory] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   // Copying a line failed (a check on the card says when it worked).
@@ -510,7 +513,7 @@ export default function Home() {
     const nextStep = getNextStep(currIdx, total, generatedSetsRef.current, repeatModeRef.current);
     // After the last line: a longer silence, then the next roleplay, or this one again.
     const wrapped = !nextStep || nextStep.index <= currIdx;
-    if (wrapped && repeatModeRef.current === 'all') {
+    if (wrapped && playsOn(repeatModeRef.current)) {
       afterSilence(ROLEPLAY_GAP, () => roleplayNavRef.current.go(1, true));
       return;
     }
@@ -545,7 +548,7 @@ export default function Home() {
     const next = getNextStep(currentSentenceIndex, totalSentences, generatedSetsRef.current, 'session');
     // Past the last line when everything plays: the next roleplay.
     // (Treated like the end of the roleplay: a short press means "next line", so an unsaved script is not left.)
-    if (next && repeatModeRef.current === 'all' && next.index <= currentSentenceIndex) roleplayNavRef.current.go(1, true);
+    if (next && playsOn(repeatModeRef.current) && next.index <= currentSentenceIndex) roleplayNavRef.current.go(1, true);
     else if (next) playSentence(next.index);
     else setToast({ message: '이 대본에는 음성이 없어요', type: 'error' });
   }, [currentSentenceIndex, totalSentences, getNextStep, playSentence]);
@@ -569,7 +572,7 @@ export default function Home() {
       const index = (currentSentenceIndex - step + totalSentences * 2) % totalSentences;
       if (getUrlForIndex(index)) {
         // Before the first line when everything plays: the previous roleplay.
-        if (repeatModeRef.current === 'all' && index >= currentSentenceIndex) roleplayNavRef.current.go(-1, true);
+        if (playsOn(repeatModeRef.current) && index >= currentSentenceIndex) roleplayNavRef.current.go(-1, true);
         else playSentence(index);
         return;
       }
@@ -651,12 +654,13 @@ export default function Home() {
   }, [dispatch]);
 
   // --- Study Modes ---
+  const canPlay = (id: string) => history.some(s => s.id === id && hasVoice(s));
   const toggleRepeat = () => {
     const next = nextRepeatMode(repeatModeRef.current);
     repeatModeRef.current = next;
     dispatch({ type: 'SET_REPEAT_MODE', payload: next });
     writeLocal('roleplay_repeat_mode', next);
-    setToast({ message: REPEAT_MODE_NOTICE[next], type: 'success' });
+    setToast({ message: next === 'favorites' && !favorites.some(canPlay) ? NO_FAVORITES_NOTICE : REPEAT_MODE_NOTICE[next], type: 'success' });
   };
 
   const toggleDrill = () => {
@@ -699,15 +703,15 @@ export default function Home() {
 
   // --- Media Session ---
   // Lock screen and headset: no long press there, so ⏮⏭ move a whole roleplay when everything plays.
-  const playlistPos = playlistPosition(history, sessionId, hasVoice);
+  const playlistPos = playlistPosition(playlistFor(repeatMode, ordered, favorites), sessionId, hasVoice);
   useMediaSession({
     title: generatedSets.length > 0 ? sessionTitle(generatedSets[0].input, generatedSets[0].situation) : '',
     detail: [
-      playlistPos && `${playlistPos.position}/${playlistPos.count}번째 롤플레이`,
+      playlistPos && `${playlistPos.position}/${playlistPos.count}번째 대본`,
       totalSentences > 0 && currentSentenceIndex >= 0 && `${currentSentenceIndex + 1}/${totalSentences}문장`,
     ].filter(Boolean).join(' · '),
-    onPrev: () => (repeatModeRef.current === 'all' ? roleplayNavRef.current.go(-1) : handlePrev()),
-    onNext: () => (repeatModeRef.current === 'all' ? roleplayNavRef.current.go(1) : handleNext()),
+    onPrev: () => (playsOn(repeatModeRef.current) ? roleplayNavRef.current.go(-1) : handlePrev()),
+    onNext: () => (playsOn(repeatModeRef.current) ? roleplayNavRef.current.go(1) : handleNext()),
   });
 
   // --- Dual Audio Event Handlers ---
@@ -779,7 +783,7 @@ export default function Home() {
 
     const handleEnded = () => {
       // The file ends with the silence after the last line, so the next roleplay can start straight away.
-      if (repeatModeRef.current === 'all') {
+      if (playsOn(repeatModeRef.current)) {
         roleplayNavRef.current.go(1, true);
       } else if (repeatModeRef.current === 'session') {
         mAudio.currentTime = 0;
@@ -828,7 +832,8 @@ export default function Home() {
     dispatch({ type: 'SET_REPEAT_MODE', payload: normalizeRepeatMode(readLocal('roleplay_repeat_mode')) });
     dispatch({ type: 'SET_SPEED', payload: normalizeSpeed(readLocal('roleplay_playback_rate')) });
     setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
-    setFavorites(decodeFavorites(readLocal(FAVORITES_KEY)));
+    setFavorites(decodeIds(readLocal(FAVORITES_KEY)));
+    setRecent(decodeIds(readLocal(RECENT_KEY)));
     setFloatSide(normalizeFloatSide(readLocal('roleplay_float_side')));
     setFloatTop(clampFloatTop(readLocal('roleplay_float_top')));
     setFloatAlpha(clampFloatAlpha(readLocal('roleplay_float_alpha')));
@@ -862,6 +867,16 @@ export default function Home() {
     setHistory(sessions);
     setHistoryLoaded(true);
     return sessions;
+  };
+
+  // From the newest value, not the one on screen: a script takes a while to make, and others can be starred meanwhile.
+  const recentRef = useRef<string[]>([]);
+  useEffect(() => { recentRef.current = recent; }, [recent]);
+  const changeRecent = (change: (ids: string[]) => string[]) => {
+    const next = change(recentRef.current);
+    recentRef.current = next;
+    setRecent(next);
+    writeLocal(RECENT_KEY, JSON.stringify(next));
   };
 
   // --- Generation ---
@@ -1110,6 +1125,7 @@ export default function Home() {
 
       activeSetIdRef.current = setId;
       setGeneratedSets(newSets);
+      changeRecent(ids => touchRecent(ids, setId));
       dispatch({ type: 'SET_TOTAL_SENTENCES', payload: globalSegIdx });
 
       // Stage 2: word analysis runs alongside audio generation and fills in as it arrives (not awaited).
@@ -1204,8 +1220,11 @@ export default function Home() {
   }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth, saveAttempt]);
 
   // --- Session Management ---
-  /** `auto`: opened by listening on, not from the list. It plays at once and leaves the screen as it is. */
-  /** `startAt`: the line to open at (where the user was listening when the app was closed). */
+  /**
+   * `auto`: opened by listening on, not from the list. It plays at once and leaves the screen as it is.
+   * `startAt`: the line to open at (where the user was listening when the app was closed).
+   * False when it could not be opened now.
+   */
   const loadSession = (session: SavedSession, { auto = false, startAt = 0 }: { auto?: boolean; startAt?: number } = {}) => {
     autoplayIdRef.current = null;
     // The script being made would end up with this one's voices, and this one with its.
@@ -1213,10 +1232,10 @@ export default function Home() {
       if (auto) {
         [audioRefA, audioRefB, mergedAudioRef].forEach(ref => ref.current?.pause());
         dispatch({ type: 'SET_PLAYING', payload: false });
-        return;
+        return false;
       }
       setToast({ message: `${loading ? '대본' : '음성'}을 만드는 중이에요. 끝난 뒤에 열어 주세요.`, type: 'error' });
-      return;
+      return false;
     }
     // A session saved while analysis was still arriving: nothing is fetching those lines any more,
     // so show them as "not received" with the retry button instead of a spinner.
@@ -1254,7 +1273,7 @@ export default function Home() {
     const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
     dispatch({ type: 'SET_CURRENT_INDEX', payload: auto ? 0 : startAt });
-    if (!auto) return;
+    if (!auto) return true;
 
     // Made ahead while the last one played: the same player goes on with the new file, so the sound does not
     // stop even with the screen off.
@@ -1279,6 +1298,7 @@ export default function Home() {
       // Not ready: it starts line by line as soon as its voices are in place (next effect below).
       autoplayIdRef.current = session.id;
     }
+    return true;
   };
 
   // The start-up code runs once, so it reaches loadSession through a ref that always holds the latest one.
@@ -1309,7 +1329,7 @@ export default function Home() {
     // A new script that is not saved would be lost by moving on by itself: it starts again instead.
     // A button the user pressed still moves on (the red line has told them).
     const unsaved = onItsOwn && unsavedIdRef.current !== null && unsavedIdRef.current === generatedSetsRef.current[0]?.id;
-    const target = unsaved ? null : neighborRoleplay(historyRef.current, generatedSetsRef.current[0]?.id, step, hasVoice);
+    const target = unsaved ? null : neighborRoleplay(playlistFor(repeatModeRef.current, ordered, favorites), generatedSetsRef.current[0]?.id, step, hasVoice);
     if (target) {
       loadSession(target, { auto: true });
       return;
@@ -1325,8 +1345,8 @@ export default function Home() {
 
   // While one roleplay plays, the next one's file is made, so the switch needs no work with the screen off.
   useEffect(() => {
-    if (repeatMode !== 'all' || !isPlaying || loading) return;
-    const target = neighborRoleplay(history, sessionId, 1, hasVoice);
+    if (!playsOn(repeatMode) || !isPlaying || loading) return;
+    const target = neighborRoleplay(playlistFor(repeatMode, ordered, favorites), sessionId, 1, hasVoice);
     if (!target) return;
     const voices = sessionAudio(target);
     const indices = Object.keys(voices).map(Number).sort((a, b) => a - b);
@@ -1349,11 +1369,15 @@ export default function Home() {
         console.warn('Could not prepare the next roleplay', e);
         if (preparingRef.current === key) preparingRef.current = null;
       });
-  }, [repeatMode, isPlaying, loading, history, sessionId, lineGap]);
+  }, [repeatMode, isPlaying, loading, ordered, favorites, sessionId, lineGap]);
 
   const saveFavorites = (next: string[]) => {
     setFavorites(next);
     writeLocal(FAVORITES_KEY, JSON.stringify(next));
+    // The last star went while only the starred ones play: this script goes on alone.
+    if (repeatModeRef.current === 'favorites' && favorites.some(canPlay) && !next.some(canPlay)) {
+      setToast({ message: NO_FAVORITES_NOTICE, type: 'success' });
+    }
   };
 
   const deleteHistoryItem = (id: string) => {
@@ -1364,6 +1388,7 @@ export default function Home() {
         await saveChainRef.current;
         await deleteSession(id);
         if (favorites.includes(id)) saveFavorites(favorites.filter(f => f !== id));
+        changeRecent(ids => ids.filter(r => r !== id));
         loadHistory();
       },
     });
@@ -1380,6 +1405,7 @@ export default function Home() {
         await clearSessions();
         setHistory([]);
         saveFavorites([]);
+        changeRecent(() => []);
         setUnsavedId(null);
       },
     });
@@ -1388,9 +1414,18 @@ export default function Home() {
   // The saved list is memoized, so its handlers keep one identity and call the newest code.
   const listActions = {
     // The one already open: back to it as it is, without stopping the sound or losing the place.
-    openFromHome: (session: SavedSession) => (session.id === sessionId ? setHomeOpen(false) : loadSession(session)),
-    openFromWindow: (session: SavedSession) => loadSession(session),
-    toggleStar: (id: string) => saveFavorites(toggleFavorite(favorites, id)),
+    openFromHome: (session: SavedSession) => {
+      if (session.id === sessionId) setHomeOpen(false);
+      else if (!loadSession(session)) return;
+      changeRecent(ids => touchRecent(ids, session.id));
+    },
+    openFromWindow: (session: SavedSession) => {
+      if (loadSession(session)) changeRecent(ids => touchRecent(ids, session.id));
+    },
+    toggleStar: (id: string) => {
+      if (!favorites.includes(id)) changeRecent(ids => touchRecent(ids, id));
+      saveFavorites(toggleFavorite(favorites, id));
+    },
     remove: deleteHistoryItem,
   };
   const listActionsRef = useRef(listActions);
@@ -1526,7 +1561,7 @@ export default function Home() {
             {history.some(s => s.id === unsavedId)
               ? '음성·풀이까지는 저장하지 못했어요. 다른 대본을 열면 저장 안 된 부분이 사라져요.'
               : '이 대본을 저장하지 못했어요. 다른 대본을 열면 사라져요.'}
-            {repeatMode === 'all' && ' 저장될 때까지 이 대본만 반복해요.'}
+            {playsOn(repeatMode) && ' 저장될 때까지 이 대본만 반복해요.'}
           </span>
           <button onClick={() => { manualSaveRef.current = true; setSaveAttempt(n => n + 1); }} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
             다시 저장
@@ -1588,7 +1623,7 @@ export default function Home() {
           />
         ) : showHome ? (
           <HomePanel
-            history={history}
+            history={ordered}
             activeId={sessionId}
             favorites={favorites}
             onOpen={openFromHome}
@@ -1676,7 +1711,7 @@ export default function Home() {
 
       {showHistory && (
         <HistorySidebar
-          history={history}
+          history={ordered}
           activeId={sessionId}
           favorites={favorites}
           onOpen={openFromWindow}

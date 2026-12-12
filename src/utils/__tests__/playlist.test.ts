@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   hasVoice, mergeKey, neighborRoleplay, nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed,
-  playlistPosition, sessionAudio, sessionMergeKey,
+  playlistFor, playlistPosition, playsOn, sessionAudio, sessionMergeKey,
 } from '../playlist';
 import { buildTimeline } from '../audioMerge';
+import { orderSaved, touchRecent } from '../savedList';
 
 type S = { id: string; voiced: boolean };
 const list: S[] = [
@@ -44,15 +45,61 @@ describe('playlistPosition', () => {
 });
 
 describe('repeat mode', () => {
-  it('cycles all → this roleplay → one line → all', () => {
-    expect(nextRepeatMode('all')).toBe('session');
+  it('cycles all → starred → this script → one line → all', () => {
+    expect(nextRepeatMode('all')).toBe('favorites');
+    expect(nextRepeatMode('favorites')).toBe('session');
     expect(nextRepeatMode('session')).toBe('sentence');
     expect(nextRepeatMode('sentence')).toBe('all');
   });
   it('starts with all, and ignores unknown stored values', () => {
     expect(normalizeRepeatMode(null)).toBe('all');
     expect(normalizeRepeatMode('loop')).toBe('all');
-    expect(normalizeRepeatMode('sentence')).toBe('sentence');
+    for (const stored of ['all', 'session', 'sentence', 'favorites']) expect(normalizeRepeatMode(stored)).toBe(stored);
+  });
+});
+
+describe('listening on follows the list on screen', () => {
+  const saved = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id }));
+  const all = () => true;
+  /** The scripts heard one after another from `start`, for `n` changes. `touched`: what if each counted as opened. */
+  const heard = (mode: 'all' | 'favorites', start: string, n: number, stars: string[], recent: string[], step: 1 | -1 = 1, touched = false) => {
+    const ids = [start];
+    for (let i = 0; i < n; i++) {
+      const next = neighborRoleplay(playlistFor(mode, orderSaved(saved, stars, recent), stars), ids[ids.length - 1], step, all);
+      ids.push(next ? next.id : ids[ids.length - 1]);
+      if (touched && next) recent = touchRecent(recent, next.id);
+    }
+    return ids.join('');
+  };
+
+  it('goes down the whole list and round again', () => {
+    expect(orderSaved(saved, ['d', 'b'], ['e', 'd']).map(s => s.id).join('')).toBe('dbeac');
+    expect(heard('all', 'd', 5, ['d', 'b'], ['e', 'd'])).toBe('dbeacd');
+    expect(heard('all', 'd', 5, ['d', 'b'], ['e', 'd'], -1)).toBe('dcaebd');
+  });
+  it('would get stuck between two scripts if listening on counted as opening', () => {
+    expect(new Set(heard('all', 'e', 12, [], ['e'], 1, true)).size).toBeLessThan(5);
+    expect(new Set(heard('all', 'e', 12, [], ['e'])).size).toBe(5);
+  });
+  it('stays within the starred ones', () => {
+    expect(heard('favorites', 'd', 4, ['d', 'b'], ['e', 'd'])).toBe('dbdbd');
+    // From one without a star: the first starred one (the last one going back).
+    expect(heard('favorites', 'a', 3, ['d', 'b'], ['e', 'd'])).toBe('adbd');
+    expect(heard('favorites', 'a', 1, ['d', 'b'], ['e', 'd'], -1)).toBe('ab');
+  });
+  it('repeats the same script with one star, or with none', () => {
+    expect(heard('favorites', 'b', 3, ['b'], [])).toBe('bbbb');
+    expect(heard('favorites', 'a', 3, [], [])).toBe('aaaa');
+  });
+  it('counts places in the list that plays', () => {
+    const ordered = orderSaved(saved, ['d', 'b'], ['e', 'd']);
+    expect(playlistPosition(playlistFor('all', ordered, ['d', 'b']), 'a', all)).toEqual({ position: 4, count: 5 });
+    expect(playlistPosition(playlistFor('session', ordered, ['d', 'b']), 'a', all)).toEqual({ position: 4, count: 5 });
+    expect(playlistPosition(playlistFor('favorites', ordered, ['d', 'b']), 'b', all)).toEqual({ position: 2, count: 2 });
+    expect(playlistPosition(playlistFor('favorites', ordered, ['d', 'b']), 'a', all)).toBeNull();
+  });
+  it('leads on to another script only in two of the four', () => {
+    expect((['all', 'favorites', 'session', 'sentence'] as const).map(playsOn)).toEqual([true, true, false, false]);
   });
 });
 

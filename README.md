@@ -12,7 +12,7 @@ A Next.js-based AI application that generates roleplay scripts and realistic aud
 - **Interactive Player**:
   - **Auto-Scroll**: Active sentences scroll to the top of the viewing area.
   - **Analysis Mode**: Toggle to show/hide Korean translations and detailed word/grammar breakdowns.
-  - **Playback Controls**: Play/Pause, Next/Prev Sentence, Repeat Sentence (1-Loop), Repeat Session (S-Loop), Playback Speed (0.5x - 2.0x).
+  - **Playback Controls**: Play/Pause, Next/Prev Sentence, Repeat (all scripts, starred scripts, this script, one sentence), Playback Speed (0.5x - 2.0x).
 - **Export**: Download the entire session as a standalone HTML file for offline practice.
 
 ## Prerequisites

@@ -2,9 +2,12 @@
 // the lock screen) goes through these functions, so they cannot disagree about the order.
 import { RATE_MAX, RATE_MIN, clampRate } from './playbackRates';
 
-/** all = every saved roleplay one after another; session = this roleplay only; sentence = this line only. */
-export type RepeatMode = 'all' | 'session' | 'sentence';
-export const REPEAT_MODES: RepeatMode[] = ['all', 'session', 'sentence'];
+/**
+ * all = every saved script one after another; favorites = the starred ones one after another;
+ * session = this script only; sentence = this line only. The button goes from many to one.
+ */
+export type RepeatMode = 'all' | 'favorites' | 'session' | 'sentence';
+export const REPEAT_MODES: RepeatMode[] = ['all', 'favorites', 'session', 'sentence'];
 export const DEFAULT_REPEAT_MODE: RepeatMode = 'all';
 
 export const nextRepeatMode = (mode: RepeatMode): RepeatMode =>
@@ -14,10 +17,19 @@ export const normalizeRepeatMode = (value: string | null | undefined): RepeatMod
   REPEAT_MODES.includes(value as RepeatMode) ? (value as RepeatMode) : DEFAULT_REPEAT_MODE;
 
 export const REPEAT_MODE_NOTICE: Record<RepeatMode, string> = {
-  all: '저장된 롤플레이를 모두 이어서 들어요',
-  session: '이 롤플레이만 반복해요',
+  all: '전체 대본을 이어서 반복해요',
+  favorites: '즐겨찾기한 대본만 이어서 반복해요',
+  session: '이 대본만 반복해요',
   sentence: '한 문장만 반복해요',
 };
+export const NO_FAVORITES_NOTICE = '들을 수 있는 즐겨찾기가 없어서 이 대본만 반복해요';
+
+/** Whether the end of a script leads on to another one. */
+export const playsOn = (mode: RepeatMode) => mode === 'all' || mode === 'favorites';
+
+/** The scripts ⏮⏭ and listening on go through. `ordered`: the saved list as it is on screen. */
+export const playlistFor = <T extends { id: string }>(mode: RepeatMode, ordered: T[], favorites: string[]): T[] =>
+  (mode === 'favorites' ? ordered.filter(s => favorites.includes(s.id)) : ordered);
 
 /** Silence between two lines, in seconds: room to repeat the line aloud. */
 export const LINE_GAPS = [0, 0.2, 0.5, 1] as const;
@@ -80,7 +92,8 @@ export const sessionMergeKey = (s: PlayableSession<unknown>, gap: number) =>
 /**
  * The roleplay `step` places from `currentId` in list order that has a voice, wrapping around at the ends.
  * The current one is never returned: null means there is no other roleplay to go to.
- * When the current one is not in the list yet (still being saved), next is the first one and previous the last.
+ * When the current one is not in the list (still being saved, deleted, or without a star while only the starred
+ * ones play), next is the first one and previous the last.
  */
 export function neighborRoleplay<T extends { id: string }>(
   list: T[], currentId: string | undefined, step: 1 | -1, playable: (item: T) => boolean,
@@ -95,7 +108,7 @@ export function neighborRoleplay<T extends { id: string }>(
   return null;
 }
 
-/** Where the current roleplay is among the ones that can play: "3 of 12". Null when it is not saved yet. */
+/** Where the current roleplay is among the ones that can play: "3 of 12". Null when it is not in the list. */
 export function playlistPosition<T extends { id: string }>(
   list: T[], currentId: string | undefined, playable: (item: T) => boolean,
 ): { position: number; count: number } | null {

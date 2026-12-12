@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 interface MediaSessionInfo {
   /** Roleplay title. */
   title: string;
-  /** e.g. "3/12번째 롤플레이 · 7/24문장". */
+  /** e.g. "3/12번째 대본 · 7/24문장". */
   detail: string;
   /** Lock screen and headset ⏮⏭. They have no long press, so the page decides what one press means. */
   onPrev: () => void;

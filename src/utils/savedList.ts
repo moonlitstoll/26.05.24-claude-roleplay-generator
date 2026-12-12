@@ -1,11 +1,13 @@
-// The saved list: which scripts have a star, the order on screen, and finding one by name.
-// Only the screen order changes here. What plays next keeps its own order (playlist.ts).
+// The saved list: which scripts have a star, the order, and finding one by name.
+// There is one order, made here: what plays next (playlist.ts) follows the list on screen.
 import { sessionTitle } from './sessionTitle';
 
 // Kept beside the other choices in localStorage, so saved scripts (IndexedDB) stay exactly as they are.
 export const FAVORITES_KEY = 'roleplay_favorites';
+/** Ids of the scripts the user opened, made or starred, the latest first. */
+export const RECENT_KEY = 'roleplay_recent_open';
 
-export function decodeFavorites(raw: string | null | undefined): string[] {
+export function decodeIds(raw: string | null | undefined): string[] {
   try {
     const v = JSON.parse(raw || '[]');
     return Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string') : [];
@@ -16,6 +18,13 @@ export function decodeFavorites(raw: string | null | undefined): string[] {
 
 export const toggleFavorite = (favorites: string[], id: string): string[] =>
   (favorites.includes(id) ? favorites.filter(f => f !== id) : [...favorites, id]);
+
+/**
+ * Puts a script at the front. Only for what the user does: opening it from the list, making it, starring it.
+ * Never for listening on or ⏮⏭: the order would change under the player and it would go back and forth
+ * between two scripts.
+ */
+export const touchRecent = (recent: string[], id: string): string[] => [id, ...recent.filter(r => r !== id)];
 
 // Tone marks and case do not matter, so "cafe buoi" finds "Café buổi" (same rule as the script app).
 const fold = (s: string) => s
@@ -28,10 +37,12 @@ export function matchesTitle(title: string, query: string): boolean {
   return !q || fold(title).includes(q);
 }
 
-/** Starred ones first; within each group the order given (newest first). */
-export function listForScreen<T extends { id: string; input: string; sets?: { situation?: string }[] }>(
-  list: T[], favorites: string[], query: string,
-): T[] {
-  const found = list.filter(s => matchesTitle(sessionTitle(s.input, s.sets?.[0]?.situation), query));
-  return [...found.filter(s => favorites.includes(s.id)), ...found.filter(s => !favorites.includes(s.id))];
+/** Starred ones first; within each group the latest opened first, then the rest in the order given (newest first). */
+export function orderSaved<T extends { id: string }>(list: T[], favorites: string[], recent: string[]): T[] {
+  const opened = recent.flatMap(id => list.filter(s => s.id === id));
+  const all = [...opened, ...list.filter(s => !recent.includes(s.id))];
+  return [...all.filter(s => favorites.includes(s.id)), ...all.filter(s => !favorites.includes(s.id))];
 }
+
+export const findByTitle = <T extends { input: string; sets?: { situation?: string }[] }>(list: T[], query: string): T[] =>
+  list.filter(s => matchesTitle(sessionTitle(s.input, s.sets?.[0]?.situation), query));

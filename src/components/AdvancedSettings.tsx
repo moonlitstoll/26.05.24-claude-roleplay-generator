@@ -180,7 +180,7 @@ export default function AdvancedSettings({
                 </button>
               ))}
             </div>
-            <p className={HINT}>한 문장을 듣고 따라 말할 틈이에요. 롤플레이가 바뀔 때는 2초 쉬어요.</p>
+            <p className={HINT}>한 문장을 듣고 따라 말할 틈이에요. 대본이 바뀔 때는 2초 쉬어요.</p>
           </div>
 
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
