@@ -25,7 +25,7 @@ export default function HeaderBar({
 }: HeaderBarProps) {
   return (
     <header className="relative z-50 bg-white/80 dark:bg-slate-900/80 border-b border-slate-100 dark:border-slate-700 flex-none h-10 sm:h-11 flex items-center justify-between px-2 sm:px-4">
-      <button onClick={onHome} aria-label="새 대본 만들기" title="새 대본 만들기" className={ICON_BTN}>
+      <button onClick={onHome} aria-label="첫 화면" title="첫 화면" className={ICON_BTN}>
         <Home size={18} />
       </button>
 

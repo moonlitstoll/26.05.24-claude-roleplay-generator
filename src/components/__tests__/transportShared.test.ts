@@ -50,7 +50,7 @@ describe('the page hands one bundle to both', () => {
     for (const word of ['handlePrev', 'handleNext', 'toggleRepeat', 'togglePlay', 'cycleAnalysis', 'isPlaying']) expect(tag, word).not.toContain(word);
   });
   it('shows the set only when turned on, inside the script scroll area', () => {
-    expect(page).toContain("floatSide !== 'off' && hasScript && !showCompose");
+    expect(page).toContain("floatSide !== 'off' && hasScript && !showHome");
     expect(page).toMatch(/ref=\{scriptAreaRef\}[^\n]*overflow-y-auto">\n\s*\{floatSide !== 'off'/);
     expect(float).toContain('clampFloatAlpha(alphaPct) / 100');
   });

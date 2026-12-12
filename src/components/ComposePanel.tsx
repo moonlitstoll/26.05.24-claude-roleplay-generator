@@ -13,6 +13,7 @@ interface ComposePanelProps {
   turnCount: number;
   loading: boolean;
   hasScript: boolean;
+  hasSaved: boolean;
   onInputChange: (value: string) => void;
   /** Puts the copied text into the box; true when there was some. */
   onPaste: () => Promise<boolean>;
@@ -50,7 +51,7 @@ function Segmented<T extends string | number>({ options, value, onChange }: {
 }
 
 export default function ComposePanel({
-  input, mode, language, turnCount, loading, hasScript,
+  input, mode, language, turnCount, loading, hasScript, hasSaved,
   onInputChange, onPaste, onModeChange, onLanguageChange, onTurnCountChange,
   onGenerate, onShowHistory, onBackToScript,
 }: ComposePanelProps) {
@@ -134,9 +135,9 @@ export default function ComposePanel({
             <ArrowLeft size={15} /> 지금 대본으로
           </button>
         )}
-        <button onClick={onShowHistory} className="flex-1 py-2.5 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+        {hasSaved && <button onClick={onShowHistory} className="flex-1 py-2.5 inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
           <HistoryIcon size={15} /> 저장된 대본
-        </button>
+        </button>}
       </div>
     </div>
   );

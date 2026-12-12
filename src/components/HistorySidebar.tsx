@@ -1,23 +1,16 @@
 'use client';
 
 import React from 'react';
-import { History as HistoryIcon, Trash2, Volume2, X } from 'lucide-react';
+import { History as HistoryIcon, Trash2, X } from 'lucide-react';
 import { useBackLayer } from '../hooks/useBackLayer';
-import { SavedSession } from '../utils/storage';
-import { sessionTitle } from '../utils/sessionTitle';
+import SavedList, { SavedListProps } from './SavedList';
 
-interface HistorySidebarProps {
-  history: SavedSession[];
-  activeId?: string;
-  onLoadSession: (session: SavedSession) => void;
-  onDeleteItem: (e: React.MouseEvent, id: string) => void;
+interface HistorySidebarProps extends SavedListProps {
   onClearAll: () => void;
   onClose: () => void;
 }
 
-const LANGUAGE_LABEL: Record<string, string> = { Vietnamese: '베트남어', English: '영어' };
-
-export default function HistorySidebar({ history, activeId, onLoadSession, onDeleteItem, onClearAll, onClose }: HistorySidebarProps) {
+export default function HistorySidebar({ history, onClearAll, onClose, ...list }: HistorySidebarProps) {
   useBackLayer(true, onClose, { modal: true });
   return (
     <div className="fixed inset-0 z-[100] bg-slate-900/40 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
@@ -38,36 +31,11 @@ export default function HistorySidebar({ history, activeId, onLoadSession, onDel
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3">
           {history.length === 0 && (
             <p className="text-center text-slate-500 dark:text-slate-400 py-10 text-sm">아직 저장된 대본이 없어요.</p>
           )}
-
-          {history.map(session => (
-            <div
-              key={session.id}
-              className={`flex items-stretch rounded-xl border transition-colors ${session.id === activeId
-                ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-100 dark:border-indigo-900'
-                : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-700'}`}
-            >
-              <button onClick={() => onLoadSession(session)} className="flex-1 min-w-0 text-left px-3 py-2">
-                <span className="block text-sm font-bold text-slate-800 dark:text-slate-200 truncate">{sessionTitle(session.input)}</span>
-                <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {LANGUAGE_LABEL[session.language] ?? session.language}
-                  <span aria-hidden="true">·</span>
-                  {new Date(session.timestamp).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                  {session.audioMap && <Volume2 size={11} aria-label="음성 저장됨" className="text-emerald-600 dark:text-emerald-400" />}
-                </span>
-              </button>
-              <button
-                onClick={(e) => onDeleteItem(e, session.id)}
-                aria-label="이 대본 삭제"
-                className="shrink-0 px-3 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
-              >
-                <Trash2 size={15} />
-              </button>
-            </div>
-          ))}
+          {history.length > 0 && <SavedList history={history} {...list} />}
         </div>
 
         {history.length > 0 && (

@@ -12,6 +12,7 @@ import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStor
 import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
 import { addPasted, readClipboard } from '../utils/pasteText';
+import { FAVORITES_KEY, decodeFavorites, toggleFavorite } from '../utils/savedList';
 import { sessionTitle } from '../utils/sessionTitle';
 import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
 import {
@@ -37,6 +38,7 @@ import {
   DEFAULT_FLOAT_ALPHA, DEFAULT_FLOAT_SIDE, DEFAULT_FLOAT_TOP, FloatSide, clampFloatAlpha, clampFloatTop, normalizeFloatSide,
 } from '../utils/floatTransport';
 import HistorySidebar from '../components/HistorySidebar';
+import HomePanel from '../components/HomePanel';
 import ComposePanel from '../components/ComposePanel';
 import StudyToolbar from '../components/StudyToolbar';
 import Toast, { ToastState } from '../components/Toast';
@@ -139,8 +141,12 @@ export default function Home() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(true);
   const [showBreakdown, setShowBreakdown] = useState(false);
-  const [composeOpen, setComposeOpen] = useState(false);
+  // The first screen (saved list) over the script, and on it the form for a new script.
+  const [homeOpen, setHomeOpen] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [history, setHistory] = useState<SavedSession[]>([]);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   // Copying a line failed (a check on the card says when it worked).
@@ -401,7 +407,7 @@ export default function Home() {
   useEffect(() => {
     const t = setTimeout(() => scrollToActive(), 100);
     return () => clearTimeout(t);
-  }, [currentSentenceIndex, viewAnalysis, scrollToActive, composeOpen, sessionId]);
+  }, [currentSentenceIndex, viewAnalysis, scrollToActive, homeOpen, sessionId]);
 
   // --- Playback Controls ---
   const activeElement = React.useCallback(() => {
@@ -821,6 +827,7 @@ export default function Home() {
     dispatch({ type: 'SET_REPEAT_MODE', payload: normalizeRepeatMode(readLocal('roleplay_repeat_mode')) });
     dispatch({ type: 'SET_SPEED', payload: normalizeSpeed(readLocal('roleplay_playback_rate')) });
     setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
+    setFavorites(decodeFavorites(readLocal(FAVORITES_KEY)));
     setFloatSide(normalizeFloatSide(readLocal('roleplay_float_side')));
     setFloatTop(clampFloatTop(readLocal('roleplay_float_top')));
     setFloatAlpha(clampFloatAlpha(readLocal('roleplay_float_alpha')));
@@ -852,6 +859,7 @@ export default function Home() {
   const loadHistory = async () => {
     const sessions = (await getSessions()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     setHistory(sessions);
+    setHistoryLoaded(true);
     return sessions;
   };
 
@@ -1044,7 +1052,8 @@ export default function Home() {
     const lang = draftLanguage;
     setLanguage(lang);
     languageRef.current = lang;
-    setComposeOpen(false);
+    setHomeOpen(false);
+    setComposing(true); // if it fails, the form is there again with what was typed
     setLoading(true);
     setAudioLoading(true);
     setProgress('준비 중…');
@@ -1218,7 +1227,7 @@ export default function Home() {
     showError(null);
     // Listening on must not pull the user out of the compose box or the list, nor change what they typed.
     if (!auto) {
-      setComposeOpen(false);
+      setHomeOpen(false);
       setDraftLanguage(session.language as any);
       setInput(session.input === 'Random' || session.input === 'Random Topic' ? '' : session.input || '');
       setShowHistory(false);
@@ -1337,14 +1346,19 @@ export default function Home() {
       });
   }, [repeatMode, isPlaying, loading, history, sessionId, lineGap]);
 
-  const deleteHistoryItem = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
+  const saveFavorites = (next: string[]) => {
+    setFavorites(next);
+    writeLocal(FAVORITES_KEY, JSON.stringify(next));
+  };
+
+  const deleteHistoryItem = (id: string) => {
     setConfirmState({
       message: '이 대본을 삭제할까요?',
       onConfirm: async () => {
         deletedIdsRef.current.add(id);
         await saveChainRef.current;
         await deleteSession(id);
+        if (favorites.includes(id)) saveFavorites(favorites.filter(f => f !== id));
         loadHistory();
       },
     });
@@ -1360,10 +1374,26 @@ export default function Home() {
         await saveChainRef.current;
         await clearSessions();
         setHistory([]);
+        saveFavorites([]);
         setUnsavedId(null);
       },
     });
   };
+
+  // The saved list is memoized, so its handlers keep one identity and call the newest code.
+  const listActions = {
+    // The one already open: back to it as it is, without stopping the sound or losing the place.
+    openFromHome: (session: SavedSession) => (session.id === sessionId ? setHomeOpen(false) : loadSession(session)),
+    openFromWindow: (session: SavedSession) => loadSession(session),
+    toggleStar: (id: string) => saveFavorites(toggleFavorite(favorites, id)),
+    remove: deleteHistoryItem,
+  };
+  const listActionsRef = useRef(listActions);
+  useEffect(() => { listActionsRef.current = listActions; });
+  const openFromHome = React.useCallback((session: SavedSession) => listActionsRef.current.openFromHome(session), []);
+  const openFromWindow = React.useCallback((session: SavedSession) => listActionsRef.current.openFromWindow(session), []);
+  const handleToggleStar = React.useCallback((id: string) => listActionsRef.current.toggleStar(id), []);
+  const handleDeleteItem = React.useCallback((id: string) => listActionsRef.current.remove(id), []);
 
   const handleModelChange = (model: string) => {
     setModelType(model);
@@ -1418,9 +1448,16 @@ export default function Home() {
   };
 
   const hasScript = generatedSets.length > 0;
-  const showCompose = composeOpen || (!hasScript && !loading);
-  // Back on the script goes to the home screen first; Back there leaves the app.
-  useBackLayer(!showCompose, () => setComposeOpen(true), { escape: false });
+  const showHome = homeOpen || (!hasScript && !loading);
+  // With nothing saved the first screen is the form itself.
+  const showForm = showHome && (composing || (historyLoaded && history.length === 0));
+  const openHome = () => {
+    setHomeOpen(true);
+    if (!loading) setComposing(false);
+  };
+  // Back on the script, or on the form, goes to the first screen; Back there leaves the app.
+  useBackLayer(!showHome, openHome, { escape: false });
+  useBackLayer(showForm && history.length > 0, () => setComposing(false), { escape: false });
   useBackLayer(showSpeedPopup, () => setShowSpeedPopup(false));
   const headerTitle = loading
     ? progress || '만드는 중…'
@@ -1435,10 +1472,10 @@ export default function Home() {
         busy={loading}
         isMerging={isMerging}
         backgroundReady={isMergedMode && !!mergedAudioUrl}
-        toolbarAvailable={hasScript && !showCompose}
+        toolbarAvailable={hasScript && !showHome}
         toolbarOpen={toolbarOpen}
         toolbarModesOn={drillMode}
-        onHome={() => setComposeOpen(true)}
+        onHome={openHome}
         onShowHistory={() => setShowHistory(true)}
         onOpenSettings={() => setShowAdvanced(true)}
         onToggleToolbar={() => setToolbarOpen(open => !open)}
@@ -1495,7 +1532,7 @@ export default function Home() {
         </div>
       )}
 
-      {hasScript && !loading && !showCompose && !voiceNoticeClosed && (voicelessLines.length > 0 || spareLines.length > 0) && (
+      {hasScript && !loading && !showHome && !voiceNoticeClosed && (voicelessLines.length > 0 || spareLines.length > 0) && (
         <div role="status" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">
@@ -1512,7 +1549,7 @@ export default function Home() {
         </div>
       )}
 
-      {toolbarOpen && hasScript && !showCompose && (
+      {toolbarOpen && hasScript && !showHome && (
         <StudyToolbar
           drillMode={drillMode}
           drillLevel={drillLevel}
@@ -1522,11 +1559,11 @@ export default function Home() {
         />
       )}
 
-      <div key={showCompose ? 'compose' : 'script'} ref={scriptAreaRef} className="flex-1 min-h-0 overflow-y-auto">
-        {floatSide !== 'off' && hasScript && !showCompose && totalSentences > 0 && (
+      <div key={showForm ? 'compose' : showHome ? 'home' : 'script'} ref={scriptAreaRef} className="flex-1 min-h-0 overflow-y-auto">
+        {floatSide !== 'off' && hasScript && !showHome && totalSentences > 0 && (
           <FloatingTransport transport={transport} side={floatSide} topPct={floatTop} alphaPct={floatAlpha} areaRef={scriptAreaRef} />
         )}
-        {showCompose ? (
+        {showForm ? (
           <ComposePanel
             input={input}
             mode={mode}
@@ -1534,14 +1571,27 @@ export default function Home() {
             turnCount={turnCount}
             loading={loading}
             hasScript={hasScript}
+            hasSaved={history.length > 0}
             onInputChange={setInput}
             onPaste={handlePaste}
             onModeChange={setMode}
             onLanguageChange={setDraftLanguage}
             onTurnCountChange={setTurnCount}
             onGenerate={handleGenerate}
-            onShowHistory={() => setShowHistory(true)}
-            onBackToScript={() => setComposeOpen(false)}
+            onShowHistory={() => setComposing(false)}
+            onBackToScript={() => setHomeOpen(false)}
+          />
+        ) : showHome ? (
+          <HomePanel
+            history={history}
+            activeId={sessionId}
+            favorites={favorites}
+            onOpen={openFromHome}
+            onToggleFavorite={handleToggleStar}
+            onDelete={handleDeleteItem}
+            hasScript={hasScript}
+            onNew={() => setComposing(true)}
+            onBackToScript={() => setHomeOpen(false)}
           />
         ) : hasScript ? (
           <ScriptViewer
@@ -1623,8 +1673,10 @@ export default function Home() {
         <HistorySidebar
           history={history}
           activeId={sessionId}
-          onLoadSession={loadSession}
-          onDeleteItem={deleteHistoryItem}
+          favorites={favorites}
+          onOpen={openFromWindow}
+          onToggleFavorite={handleToggleStar}
+          onDelete={handleDeleteItem}
           onClearAll={clearHistoryAll}
           onClose={() => setShowHistory(false)}
         />
