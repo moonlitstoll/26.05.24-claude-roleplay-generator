@@ -11,10 +11,10 @@ import {
 import { resolveModel } from '@/constants/models';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
-import { SCENE_INPUT, cleanSituation, drawDirectionFor, isMixed, scenePrompt } from './scene';
+import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt } from './scene';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
-import { ExpressionReport, checkExpressions, expressionPrompt, missedOf, withExpressionReport } from './expressions';
+import { ExpressionReport, checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from './expressions';
 
 export const maxDuration = 60;
 
@@ -90,13 +90,17 @@ export async function POST(req: NextRequest) {
     const makesScene = isInputEmpty && mode === 'roleplay' && count > 0;
 
     const monologue = mode === 'roleplay' && count === 0;
+    // Only expressions were typed: the model plans from them, and writes this one of the scenes it thinks of.
+    const scene = isInputEmpty && expressions.length > 0 ? drawScene() : undefined;
+
+    const reportSchema = withExpressionReport(makesScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA, expressions);
 
     const genAI = new GoogleGenerativeAI(finalApiKey);
     const modelWithin = (timeout: number) => genAI.getGenerativeModel({
       model: selectedModel,
       generationConfig: {
         responseMimeType: "application/json",
-        responseSchema: withExpressionReport(makesScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA, expressions),
+        responseSchema: scene ? withExpressionPlan(reportSchema, monologue) : reportSchema,
         ...modelTuning(selectedModel, 1.2),
       },
     }, { timeout });
@@ -109,7 +113,9 @@ export async function POST(req: NextRequest) {
 
     const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (makesScene ? scenePrompt(drawDirectionFor(expressions, language, region), recentSituations, language, region, expressions.length > 0) : '');
+      + (!makesScene ? ''
+        : scene ? expressionScenePrompt(recentSituations, language, region)
+        : scenePrompt(drawDirection(language), recentSituations, language, region));
 
     const validate = (result: GenerateContentResult) => {
       const json = parseModelJson<DialogueResult>(result);
@@ -123,11 +129,12 @@ export async function POST(req: NextRequest) {
       const script = json.script
         .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
         .filter(line => line.text);
-      return { ...json, script, expressions: checkExpressions(expressions, script, json.expressions) };
+      // The plan stays here: the page has no use for it.
+      return { speakers: json.speakers, situation: json.situation, script, expressions: checkExpressions(expressions, script, json.expressions) };
     };
 
     let data = await generateContentWithRetry(
-      modelWithin(GEMINI_REQUEST_TIMEOUT_MS), prompt + expressionPrompt(expressions, { makesScene, monologue }), { validate },
+      modelWithin(GEMINI_REQUEST_TIMEOUT_MS), prompt + expressionPrompt(expressions, { scene, monologue }), { validate },
     );
 
     // Some expressions were left out: one more script, once, and the one that has more of them is kept.
@@ -138,7 +145,7 @@ export async function POST(req: NextRequest) {
       try {
         const second = await generateContentWithRetry(
           modelWithin(Math.min(timeLeft, GEMINI_REQUEST_TIMEOUT_MS)),
-          prompt + expressionPrompt(expressions, { makesScene, monologue, missed }),
+          prompt + expressionPrompt(expressions, { scene, monologue, missed }),
           { validate, maxRetries: 0 },
         );
         if (missedOf(second.expressions).length < missed.length) data = second;

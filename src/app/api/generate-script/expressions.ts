@@ -34,10 +34,69 @@ export function withExpressionReport<T extends { properties: object; required: s
   };
 }
 
-/** The part of the request about the expressions; empty when there are none. `missed`: left out of the last try. */
-export function expressionPrompt(expressions: string[], { makesScene = false, monologue = false, missed = [] as string[] } = {}): string {
+const text = (description: string) => ({ type: SchemaType.STRING, description });
+
+/**
+ * Without a topic the model settles things in this order: what each expression means and when people say it,
+ * a few scenes where that happens, the two people, and only then the lines. Asked only afterwards which words it had
+ * used for Korean, it named words that meant something else (trial of 2026-12-12).
+ */
+export function withExpressionPlan<T extends { properties: object; required: string[]; propertyOrdering?: string[] }>(
+  schema: T, monologue = false,
+): T {
+  const plan = {
+    plan: {
+      type: SchemaType.ARRAY,
+      description: 'One item for every expression, settled before anything else',
+      items: {
+        type: SchemaType.OBJECT,
+        properties: {
+          number: { type: SchemaType.INTEGER, description: 'The number of the expression in the list' },
+          when: text('Who says it to whom, about what, with what feeling. In Korean'),
+          words: text('The words to use in the script, in the target language'),
+          meaning: text('What those words really mean, in Korean'),
+        },
+        required: ['number', 'when', 'words', 'meaning'],
+        propertyOrdering: ['number', 'when', 'words', 'meaning'],
+      },
+    },
+    candidates: { type: SchemaType.ARRAY, description: `${SCENES} different scenes, a short Korean phrase each`, items: { type: SchemaType.STRING } },
+    ...(!monologue && { people: text('The two people and how they address each other, one line in Korean') }),
+  };
+  const first = Object.keys(plan);
+  return {
+    ...schema,
+    properties: { ...plan, ...schema.properties },
+    required: [...first, ...schema.required],
+    propertyOrdering: [...first, ...(schema.propertyOrdering ?? schema.required)],
+  };
+}
+
+const SCENES = 4;
+/**
+ * Which of the scenes the model thinks of is written this time. The first one that comes to mind is nearly always
+ * the same, and a hint drawn here could clash with the expressions; a place in the model's own list cannot.
+ */
+export const drawScene = (random: () => number = Math.random) => 1 + Math.floor(random() * SCENES);
+
+const stepRules = (scene: number, monologue: boolean) => [
+  '`plan`: 대사를 떠올리기 전에 표현마다 하나씩 먼저 정한다. `when`에는 그 말을 본디 누가 누구에게, 어떤 일이 있을 때, 어떤 마음으로 하는지 적는다. 관용구는 어떤 때 쓰고 어떤 때는 안 쓰는지까지 적는다. `words`에는 대사에 쓸 말을, `meaning`에는 그 말의 실제 뜻을 한국어로 적는다.',
+  '`words`: 외국어로 적힌 표현은 적힌 그대로 쓴다. (한국어)라고 표시한 것은 현지인이 실제로 하는 말 가운데 뜻이 가장 가까운 것을 고른다. 누가 무엇을 하는지, 하는 쪽인지 당하는 쪽인지, 좋은 느낌인지 나쁜 느낌인지까지 적힌 한국어와 같아야 한다.',
+  `\`candidates\`: 표현이 모두 \`when\`대로 저절로 나올 상황을 ${SCENES}가지 떠올려 20자 안쪽으로 적는다. ${monologue ? '말하는 사람과 이야깃거리가' : '두 사람의 사이와 장소와 용건이'} 서로 뚜렷이 달라야 한다. 이번 대본은 그중 ${scene}번째로 쓴다.`,
+  ...(monologue ? [] : ['`people`: 그 상황의 두 사람을 한 줄로 정한다. 나이, 성별, 사이와 서로 부르는 호칭을 적고 대사에서 그대로 지킨다.']),
+  '대사에서는 표현을 `when`에 적은 때에만, `words`에 정한 말로 쓴다.',
+];
+
+/**
+ * The part of the request about the expressions; empty when there are none. `scene`: there is no topic, and the model
+ * writes this one of the scenes it thinks of (drawScene). `missed`: left out of the last try.
+ */
+export function expressionPrompt(
+  expressions: string[], { scene, monologue = false, missed = [] }: { scene?: number; monologue?: boolean; missed?: string[] } = {},
+): string {
   if (expressions.length === 0) return '';
   const rules = [
+    ...(scene ? stepRules(scene, monologue) : []),
     '사용자가 외우려고 적은 말이다. 하나도 빠짐없이 대사(`text`)에 적어도 한 번씩 쓴다. 한 줄에 둘 이상 몰아넣지 않는다. 대사에서 그 말의 뜻을 설명하지 않는다.',
     '표현을 문장에 끼워 맞추지 말고, 현지인이 그 말을 실제로 하는 순간을 만들어 그 자리에 쓴다. 평서문인 표현을 묻는 문장 속에 넣지 않는다. 그것만으로 한마디가 되는 표현은 앞뒤에 말을 붙이지 않고 따로 말하게 한다. 앞뒤 말과 이어졌을 때 문법과 뜻이 맞아야 한다.',
     '적힌 뜻과 모양을 그대로 쓴다. 낱말, 순서, 성조, 시제를 바꾸지 않고 한 대사 안에 이어서 쓴다. 첫 글자의 대문자와 문장 부호만 달라도 된다. `~`나 `...`, `one\'s`, `sb`, `sth`, 맨 앞의 `be`처럼 사전에서 쓰는 자리 표시만 장면에 맞는 말로 바꾼다.',
@@ -46,8 +105,8 @@ export function expressionPrompt(expressions: string[], { makesScene = false, mo
   ];
   // "mày điên à" from a passenger to the driver: the words were there, the talk made no sense (trial of 2026-12-12).
   const quoted = '상대에게 던지지 말고, 다른 사람이 한 말을 옮기거나 다른 사람에게 할 말로 꺼낸다.';
-  rules.push(makesScene
-    ? `표현이 정해 준 두 사람의 사이나 나이에서 나올 수 없는 말이면, 그 말이 자연스러운 사이와 나이로 바꾸고 호칭도 거기에 맞춰 하나로 정해 끝까지 지킨다. 그래도 상대에게 할 수 없는 표현이 남으면 ${quoted}`
+  rules.push(scene && !monologue
+    ? `모든 표현을 서로에게 할 수 있는 사이로 정한다. 그런 사이가 없으면 가장 많이 맞는 사이로 정하고, 남은 표현은 ${quoted}`
     : `상대에게 할 수 없는 말이면(손님이 점원에게 하는 욕이나 사랑 고백) ${quoted}`);
   if (monologue) rules.push('표현이 없는 문장이 더 많아야 한다. 표현의 수와 상관없이 8~12줄을 쓴다.');
   if (expressions.some(isKorean)) {

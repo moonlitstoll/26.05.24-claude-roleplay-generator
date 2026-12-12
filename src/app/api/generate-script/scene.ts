@@ -218,73 +218,78 @@ export function vietnameseCall(
   }
 }
 
-// Words that only fit certain people. Left out: con, mình, bạn, tôi, which have other uses or fit nearly anyone.
-const ADDRESS = /(?<![\p{L}\p{M}])(mày|tao|tớ|cậu|anh|chị|em|cô|chú|bác|dì|ông|bà|cháu|thầy)(?![\p{L}\p{M}])/gu;
-
-/**
- * Two people who can say the expressions to each other: "mày điên à" goes to friends, not to a driver and a passenger.
- * Told to change the two itself, the model kept them and forced the words in (trial of 2026-12-12).
- * When no two people fit every expression, the ones that fit the most.
- */
-export function drawDirectionFor(expressions: string[], language: string, region: Region, random: Random = Math.random): Direction {
-  const wanted = language !== 'Vietnamese' ? [] : expressions
-    .map(e => [...e.normalize('NFC').toLowerCase().matchAll(ADDRESS)].map(m => m[1]))
-    .filter(words => words.length > 0);
-  const fits = ({ a, b, tie, rough }: Direction) => {
-    const { self, other } = vietnameseCall(a, b, tie, region, rough);
-    return wanted.filter(words => words.every(w => w === self || w === other)).length;
-  };
-  let best = drawDirection(language, random);
-  for (let i = 0; i < 300 && fits(best) < wanted.length; i++) {
-    const next = drawDirection(language, random);
-    if (fits(next) > fits(best)) best = next;
-  }
-  return best;
-}
-
 /** Stands where a typed topic would be; the rules themselves come once, from scenePrompt. */
 export const SCENE_INPUT = '아래 [상황 정하기]에 따라 새로 지어낸 상황';
 
-/**
- * The part of the request that asks for a new scene. `recent`: scenes made before, newest first.
- * `aroundExpressions`: the user gave words to use, so the story grows from those and the hints come second.
- */
+// --- Rules every made-up scene shares ---
+
+const stageRule = (vietnamese: boolean) =>
+  `사용자는 되도록 다양한 상황에서 현지인이 실제로 하는 말을 배우려 한다. 무대는 한국이 아니라 ${vietnamese ? '베트남' : '영어를 쓰는 나라(미국, 영국, 호주 등)'}이고, 두 사람도 그 나라 사람이다. 이름, 장소, 물건, 돈, 제도를 모두 그 나라에 맞춘다.`;
+const REASON_RULE = '대화가 시작될 구체적인 까닭이 있어야 한다: 바라는 것, 전할 소식, 궁금한 일, 우스운 일, 곤란한 일처럼 무엇이든 좋다. 우연히 마주쳐 안부나 덕담만 나누는 장면은 쓰지 않는다. 맨 먼저 떠오르는 흔한 상황은 버리고 다른 것을 고르되, 억지로 별나게 꾸미지 않는다.';
+const MOOD_RULE = '분위기는 자유다. 다정해도, 웃겨도, 다투어도 된다. 사과나 항의 쪽으로만 몰지 않고, 끝에서 꼭 좋게 마무리하지 않아도 된다.';
+const speechRule = (region: Region) =>
+  `말씨: ${region === 'south' ? '남부(호찌민)' : '북부(하노이)'} 말로 통일하고 다른 지역 말을 섞지 않는다.${region === 'south' ? ' 공손한 대답은 Vâng이 아니라 Dạ로 한다.' : ''}`;
+const TRANSLATION_RULE = '번역에는 호칭을 베트남어 그대로 남기지 않는다. 한국 사람이 그 사이에서 쓰는 말로 옮기거나 뺀다.';
+/** What was made before, and the title line; they close every list of rules. */
+const closingRules = (recent: string[]) => [
+  ...(recent.length > 0
+    ? [`최근에 나온 상황은 아래와 같다. 장소나 용건이 이것들과 비슷한 상황은 쓰지 않는다.\n${recent.map(r => `      - ${r}`).join('\n')}`]
+    : []),
+  '`situation`: 지어낸 상황을 저장 목록의 제목으로 쓸 한국어 한 줄. 무슨 일인지 바로 알 수 있게 용건을 중심으로 25자 안쪽으로 짧게 쓴다. 대화에 나온 일만 적고, 그 나라 물건이나 명절을 한국 것으로 바꿔 부르지 않는다. 나라 이름은 넣지 않고, 따옴표와 마침표는 붙이지 않는다.',
+];
+const sceneBlock = (rules: string[]) => `
+    **[상황 정하기]**
+${rules.map(r => `    - ${r}`).join('\n')}
+  `;
+
+/** The part of the request that asks for a new scene. `recent`: scenes made before, newest first. */
 export function scenePrompt(
   { topic, hints, tie, a, b, rough }: Direction, recent: string[], language: string, region: Region = 'north',
-  aroundExpressions = false,
 ): string {
   const vietnamese = language === 'Vietnamese';
   const who = (p: Person) => `${p.age}세 ${p.gender === 'male' ? '남성' : '여성'}${p.part ? `(${p.part})` : ''}`;
   const rules = [
     '사용자가 상황을 적지 않았다. 대사를 쓰기 전에 상황을 새로 지어내고, 그 상황으로 대화를 쓴다.',
-    `사용자는 되도록 다양한 상황에서 현지인이 실제로 하는 말을 배우려 한다. 무대는 한국이 아니라 ${vietnamese ? '베트남' : '영어를 쓰는 나라(미국, 영국, 호주 등)'}이고, 두 사람도 그 나라 사람이다. 이름, 장소, 물건, 돈, 제도를 모두 그 나라에 맞춘다.`,
-    '대화가 시작될 구체적인 까닭이 있어야 한다: 바라는 것, 전할 소식, 궁금한 일, 우스운 일, 곤란한 일처럼 무엇이든 좋다. 우연히 마주쳐 안부나 덕담만 나누는 장면은 쓰지 않는다. 맨 먼저 떠오르는 흔한 상황은 버리고 다른 것을 고르되, 억지로 별나게 꾸미지 않는다.',
-    '분위기는 자유다. 다정해도, 웃겨도, 다투어도 된다. 사과나 항의 쪽으로만 몰지 않고, 끝에서 꼭 좋게 마무리하지 않아도 된다.',
+    stageRule(vietnamese),
+    REASON_RULE,
+    MOOD_RULE,
     topic
-      ? `이번 실마리: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}"${hints.map(h => `, ${h.who ? `${h.who}의 ` : ''}${h.kind}: "${h.word}"`).join('')}. ${aroundExpressions
-        ? '이야기의 중심은 실마리가 아니라 아래 [넣을 표현]이 저절로 나올 만한 일이다. 실마리는 거기에 어울리는 것만 쓰고, 어울리지 않으면 모두 버린다. 버린 것은 대사에도 제목에도 넣지 않는다.'
-        : '실마리는 이야기를 떠올리는 데만 쓴다. 이야기의 중심이 될 것을 하나 고르고, 거기에 저절로 이어지는 것만 더한다. 나머지는 대사에도 제목에도 넣지 않는다. 실마리를 다 쓰는 것보다 앞뒤가 맞는 것이 중요하다.'}`
-      : `이번에는 정해 준 실마리가 없다. 생활 분야와 용건을 모두 ${aroundExpressions ? '아래 [넣을 표현]에 어울리게' : '자유롭게'} 정한다.`,
-    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 ${aroundExpressions ? '[넣을 표현]과 어긋나지 않으면 ' : ''}지키고, 나머지는 그 나이의 생활에 맞게 정한다. 실마리가 두 사람의 나이나 사이와 어긋나면 실마리를 버린다.`,
+      ? `이번 실마리: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}"${hints.map(h => `, ${h.who ? `${h.who}의 ` : ''}${h.kind}: "${h.word}"`).join('')}. 실마리는 이야기를 떠올리는 데만 쓴다. 이야기의 중심이 될 것을 하나 고르고, 거기에 저절로 이어지는 것만 더한다. 나머지는 대사에도 제목에도 넣지 않는다. 실마리를 다 쓰는 것보다 앞뒤가 맞는 것이 중요하다.`
+      : '이번에는 정해 준 실마리가 없다. 생활 분야와 용건을 모두 자유롭게 정한다.',
+    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 지키고, 나머지는 그 나이의 생활에 맞게 정한다. 실마리가 두 사람의 나이나 사이와 어긋나면 실마리를 버린다.`,
   ];
   if (vietnamese) {
     const ab = vietnameseCall(a, b, tie, region, rough);
     const ba = vietnameseCall(b, a, tie, region, rough);
     rules.push(
       `호칭: A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 한다. B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 처음 말을 걸 때부터 끝까지 바꾸지 않는다. 의사(bác sĩ)처럼 직업으로 부르는 것이 자연스러운 상대만 그렇게 부른다.`,
-      `말씨: ${region === 'south' ? '남부(호찌민)' : '북부(하노이)'} 말로 통일하고 다른 지역 말을 섞지 않는다.${region === 'south' ? ' 공손한 대답은 Vâng이 아니라 Dạ로 한다.' : ''}`,
-      '번역에는 호칭을 베트남어 그대로 남기지 않는다. 한국 사람이 그 사이에서 쓰는 말로 옮기거나 뺀다.',
+      speechRule(region),
+      TRANSLATION_RULE,
     );
   }
-  if (recent.length > 0) {
-    rules.push(`최근에 나온 상황은 아래와 같다. 장소나 용건이 이것들과 비슷한 상황은 쓰지 않는다.\n${recent.map(r => `      - ${r}`).join('\n')}`);
-  }
-  rules.push('`situation`: 지어낸 상황을 저장 목록의 제목으로 쓸 한국어 한 줄. 무슨 일인지 바로 알 수 있게 용건을 중심으로 25자 안쪽으로 짧게 쓴다. 대화에 나온 일만 적고, 그 나라 물건이나 명절을 한국 것으로 바꿔 부르지 않는다. 나라 이름은 넣지 않고, 따옴표와 마침표는 붙이지 않는다.');
+  return sceneBlock([...rules, ...closingRules(recent)]);
+}
 
-  return `
-    **[상황 정하기]**
-${rules.map(r => `    - ${r}`).join('\n')}
-  `;
+/**
+ * The same when the user gave no topic but words to use. Nobody and nothing is drawn here: told to drop what did not
+ * fit the words, the model kept it and forced the words in (trials of 2026-12-12). The scene comes from the words.
+ * The usual pairs of address stand here as a guide, because the model mixed them up when it chose the two people alone.
+ */
+export function expressionScenePrompt(recent: string[], language: string, region: Region = 'north'): string {
+  const vietnamese = language === 'Vietnamese';
+  const south = region === 'south';
+  return sceneBlock([
+    '사용자가 상황은 적지 않고 외우고 싶은 말만 적었다. 정해 준 사람도 상황도 없다. 아래 [넣을 표현]에서 출발해, 현지인이 그 말을 실제로 주고받을 나이·성별·사이와 상황을 스스로 지어낸다.',
+    stageRule(vietnamese),
+    REASON_RULE,
+    MOOD_RULE,
+    ...(vietnamese ? [
+      `호칭: 두 사람의 나이와 사이를 정한 다음, A와 B가 자기를 부르는 말과 상대를 부르는 말을 하나씩 정한다. 처음 말을 걸 때부터 끝까지 그것만 쓰고, 같은 상대를 두 가지로 부르지 않는다. 표현에 호칭이 들어 있으면 그 호칭을 쓰는 사이로 정한다. 부모와 자녀는 ${south ? 'ba' : 'bố'}·mẹ와 con, 나이 차가 큰 어른과 젊은 사람은 ông·bà·bác·cô·chú와 ${south ? 'con' : 'cháu'}, 손위와 손아래는 anh·chị와 em, 연인과 부부는 anh과 em, 친구는 ${south ? 'mình과 bạn' : 'tớ와 cậu'}, 아주 허물없는 친구는 tao와 mày로 부른다.`,
+      speechRule(region),
+      TRANSLATION_RULE,
+    ] : []),
+    ...closingRules(recent),
+  ]);
 }
 
 /** Korean inside a Vietnamese or English line (the voice cannot read it), or Vietnamese left in the translation. */

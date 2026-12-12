@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA } from '../prompts';
-import { Direction, scenePrompt } from '../scene';
-import { checkExpressions, expressionPrompt, missedOf, withExpressionReport } from '../expressions';
+import { checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from '../expressions';
 
 const script = [{ text: 'Trời ơi, bó tay luôn!' }, { text: 'Thôi kệ đi em.' }];
 
@@ -19,10 +18,6 @@ describe('asking for the expressions', () => {
     expect(SCENE_DIALOGUE_SCHEMA.required).not.toContain('expressions');
     expect(expressionPrompt(['bó tay', '상관없다'])).toContain('1. "bó tay"\n    2. "상관없다" (한국어)\n');
   });
-  it('lets the two people change only when the model makes up the scene', () => {
-    expect(expressionPrompt(['bó tay'], { makesScene: true })).toContain('두 사람의 사이');
-    expect(expressionPrompt(['bó tay'])).not.toContain('두 사람의 사이');
-  });
   it('keeps a monologue long however few there are', () => {
     expect(expressionPrompt(['bó tay'], { monologue: true })).toContain('8~12줄');
     expect(expressionPrompt(['bó tay'])).not.toContain('8~12줄');
@@ -32,18 +27,39 @@ describe('asking for the expressions', () => {
   });
 });
 
-describe('a made-up scene around the expressions', () => {
-  const direction: Direction = {
-    topic: { area: '이사', purpose: '흥정' }, hints: [], tie: 'friend', rough: false,
-    a: { age: 25, gender: 'male' }, b: { age: 25, gender: 'male' },
-  };
-  it('puts them before the hints', () => {
-    const text = scenePrompt(direction, [], 'Vietnamese', 'north', true);
-    expect(text).toContain('이야기의 중심은 실마리가 아니라 아래 [넣을 표현]');
-    expect(text).not.toContain('이야기의 중심이 될 것을 하나 고르고');
+describe('without a topic', () => {
+  const words = ['bó tay', '상관없다'];
+  it('settles the meaning, then the scene and the people, then the lines', () => {
+    const schema = withExpressionPlan(withExpressionReport(SCENE_DIALOGUE_SCHEMA, words));
+    expect(schema.propertyOrdering).toEqual(['plan', 'candidates', 'people', 'situation', 'speakers', 'script', 'expressions']);
+    expect([...schema.required].sort()).toEqual([...schema.propertyOrdering].sort());
+    expect(Object.keys(schema.properties).sort()).toEqual([...schema.propertyOrdering].sort());
+    expect(schema.properties.plan.items.propertyOrdering).toEqual(['number', 'when', 'words', 'meaning']);
+    expect(SCENE_DIALOGUE_SCHEMA.required).not.toContain('plan');
+    expect(withExpressionPlan(DIALOGUE_SCHEMA, true).propertyOrdering).toEqual(['plan', 'candidates', 'speakers', 'script']);
   });
-  it('says nothing about them otherwise', () => {
-    for (const d of [direction, { ...direction, topic: undefined }]) expect(scenePrompt(d, [], 'Vietnamese')).not.toContain('넣을 표현');
+  it('asks for those steps in that order', () => {
+    const text = expressionPrompt(words, { scene: 3 });
+    const at = ['`plan`:', '`words`:', '`candidates`:', '3번째로 쓴다', '`people`:', '`when`에 적은 때에만', '하나도 빠짐없이'].map(s => text.indexOf(s));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(0);
+  });
+  it('puts what does not fit the two people into the words of others', () => {
+    expect(expressionPrompt(words, { scene: 1 })).toContain('가장 많이 맞는 사이로 정하고, 남은 표현은 상대에게 던지지 말고');
+  });
+  it('asks a monologue for no pair of people', () => {
+    const text = expressionPrompt(words, { scene: 1, monologue: true });
+    expect(text).toContain('말하는 사람과 이야깃거리');
+    expect(text).not.toMatch(/`people`|두 사람/);
+  });
+  it('takes each of the scenes about equally often', () => {
+    const times = [0, 0, 0, 0];
+    for (let i = 0; i < 4000; i++) times[drawScene() - 1]++;
+    expect(times.length).toBe(4);
+    for (const n of times) expect(n).toBeGreaterThan(800);
+  });
+  it('asks for none of this with a topic', () => {
+    expect(expressionPrompt(words)).not.toMatch(/`plan`|`candidates`|`people`/);
   });
 });
 
