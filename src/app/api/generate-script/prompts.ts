@@ -61,6 +61,17 @@ export const DIALOGUE_SCHEMA: any = {
   required: ["speakers", "script"]
 };
 
+// Without a topic the model also names the scene it made up, before writing the lines.
+export const SCENE_DIALOGUE_SCHEMA: any = {
+  ...DIALOGUE_SCHEMA,
+  properties: {
+    situation: { type: SchemaType.STRING, description: "The scene made up for this conversation, one line in Korean" },
+    ...DIALOGUE_SCHEMA.properties,
+  },
+  required: ["situation", ...DIALOGUE_SCHEMA.required],
+  propertyOrdering: ["situation", "speakers", "script"],
+};
+
 // Stage 2: word analysis for the requested lines, matched back to the script by `index`.
 export const ANALYSIS_SCHEMA: any = {
   description: "Word analysis for the requested lines",
@@ -85,7 +96,9 @@ export function getBaseInstruction(
   mode: 'roleplay' | 'analysis',
   count: number,
   language: string,
-  promptInput: string
+  promptInput: string,
+  // Off when the model makes up the scene: it would drift back to these few.
+  withPersonaExamples = true
 ): string {
   const isAnalysisMode = count === 0 && mode === 'analysis';
   const isMonologueMode = count === 0 && mode === 'roleplay';
@@ -116,12 +129,15 @@ export function getBaseInstruction(
     `;
   }
 
+  const personaExamples = withPersonaExamples
+    ? ' (e.g., a weary retail worker vs. an overly chatty customer, siblings teasing each other, roommates passively arguing over chores, polite but passive-aggressive neighbors, two gym bros spotting each other, or a tech-savvy grandkid helping a confused grandparent)'
+    : '';
   return `
     Generate exactly ${count * 2} lines of conversation (alternating between speaker A and B).
     SCENARIO: "${promptInput}"
 
     CRITICAL INSTRUCTION - MAX DIVERSITY & NATIVE REALISM:
-    - **Infinite Persona & Relationship Dynamics**: DO NOT limit personalities to just 'angry' or 'friendly' or 4 strict categories. Create an incredibly diverse spectrum of human relationships (e.g., a weary retail worker vs. an overly chatty customer, siblings teasing each other, roommates passively arguing over chores, polite but passive-aggressive neighbors, two gym bros spotting each other, or a tech-savvy grandkid helping a confused grandparent). The permutations should be endless. Let their distinct personalities and relationship dictate their vocabulary, tone, slang, and filler words.
+    - **Infinite Persona & Relationship Dynamics**: DO NOT limit personalities to just 'angry' or 'friendly' or 4 strict categories. Create an incredibly diverse spectrum of human relationships${personaExamples}. The permutations should be endless. Let their distinct personalities and relationship dictate their vocabulary, tone, slang, and filler words.
     - **Native-Level Polish**: Use raw, real-world native expressions. Even for basic textbook topics, you MUST inject native flare, idioms, filler words (uh, like, you know, etc.), and natural speech patterns. Make it sound like a real conversation overheard on the street.
     - **Scenario Flow**: Maintain a highly authentic conversational flow appropriate for the dynamic.
 

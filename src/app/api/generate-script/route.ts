@@ -10,8 +10,8 @@ import {
 } from '@/utils/gemini';
 import { resolveModel } from '@/constants/models';
 import { z } from 'zod';
-import { DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
-import { pickSituation, situationPrompt } from './situations';
+import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
+import { SCENE_INPUT, cleanSituation, drawDirection, scenePrompt } from './scene';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 
 export const maxDuration = 60;
@@ -24,11 +24,12 @@ const RequestSchema = z.object({
   model: z.string().optional().default(''),
   accentMode: z.string().default('all-standard'),
   mode: z.enum(['roleplay', 'analysis']).default('roleplay'),
-  // Scenes of the last scripts made without a topic, newest first. They are not picked again.
+  // Scenes of the last scripts made without a topic, newest first. The model is told to stay away from them.
   recentSituations: z.array(z.string().max(200)).max(RECENT_SITUATIONS).default([]),
 });
 
 interface DialogueResult {
+  situation?: string;
   speakers: Record<string, { gender?: 'male' | 'female'; role?: string } | null>;
   script: { speaker: string; text: string; translation: string }[];
 }
@@ -70,27 +71,29 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
+    const isInputEmpty = !input || input.trim() === '';
+    // A conversation without a topic: the model makes up the scene. A monologue keeps the open request below.
+    const makesScene = isInputEmpty && mode === 'roleplay' && count > 0;
+
     const genAI = new GoogleGenerativeAI(finalApiKey);
     const model = genAI.getGenerativeModel({
       model: selectedModel,
       generationConfig: {
         responseMimeType: "application/json",
-        responseSchema: DIALOGUE_SCHEMA,
+        responseSchema: makesScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA,
         ...modelTuning(selectedModel, 1.2),
       },
     }, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
 
-    const isInputEmpty = !input || input.trim() === '';
-    // A conversation without a topic gets a scene from the list; a monologue keeps the open request below.
-    const picked = isInputEmpty && mode === 'roleplay' && count > 0 ? pickSituation(recentSituations) : null;
-    const promptInput = picked
-      ? situationPrompt(picked, language)
+    const promptInput = makesScene
+      ? SCENE_INPUT
       : isInputEmpty
       ? "Generate a random common day-to-day scenario or a creative conflict. It is perfectly fine to use textbook topics (like ordering food, asking for directions, returning an item), BUT the dialogue MUST focus heavily on highly authentic, real-world native conversational expressions, slang, and natural flow."
       : input;
 
-    const baseInstruction = getBaseInstruction(mode, count, language, promptInput);
-    const prompt = buildDialoguePrompt(promptInput, language, baseInstruction);
+    const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene);
+    const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
+      + (makesScene ? scenePrompt(drawDirection(), recentSituations, language) : '');
 
     const data = await generateContentWithRetry(model, prompt, {
       validate: (result) => {
@@ -107,7 +110,7 @@ export async function POST(req: NextRequest) {
       .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
       .filter(line => line.text);
 
-    return NextResponse.json({ ...data, script, situation: picked?.scene });
+    return NextResponse.json({ ...data, script, situation: makesScene ? cleanSituation(data.situation) : undefined });
   } catch (error: unknown) {
     const failure = classifyGeminiError(error);
     console.error(`[API] Error generating script (${failure.reason}):`, failure.message);

@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { decodeFavorites, listForScreen, matchesTitle, toggleFavorite } from '../savedList';
+import { sessionTitle } from '../sessionTitle';
 
 const list = [
   { id: 'a', input: '편의점에서 주먹밥 사기' },
   { id: 'b', input: 'Đi uống Café buổi sáng' },
   { id: 'c', input: 'Random Topic' },
 ];
+const made = { id: 'd', input: 'Random Topic', sets: [{ situation: '옥상 빨래를 두고 다투는 이웃' }] };
 const ids = (favorites: string[], query = '') => listForScreen(list, favorites, query).map(s => s.id);
 
 describe('saved list on screen', () => {
@@ -19,7 +21,21 @@ describe('saved list on screen', () => {
     expect(ids([], ' di uong cafe BUOI ')).toEqual(['b']);
     expect(ids([], '임의')).toEqual(['c']);
     expect(ids(['a'], '없는 이름')).toEqual([]);
-    expect(matchesTitle(undefined, '')).toBe(true);
+    expect(matchesTitle('', '')).toBe(true);
+  });
+});
+
+describe('title of a script made without a topic', () => {
+  it('shows the scene, and the old placeholder when there is none', () => {
+    expect(sessionTitle('Random Topic', '옥상 빨래를 두고 다투는 이웃')).toBe('옥상 빨래를 두고 다투는 이웃');
+    expect(sessionTitle('Random', ' ')).toBe('임의 주제');
+    expect(sessionTitle('Random Topic')).toBe('임의 주제');
+    expect(sessionTitle('편의점에서 주먹밥 사기', '다른 말')).toBe('편의점에서 주먹밥 사기');
+  });
+  it('is found by the title on screen', () => {
+    const found = (query: string) => listForScreen([...list, made], [], query).map(s => s.id);
+    expect(found('옥상')).toEqual(['d']);
+    expect(found('임의')).toEqual(['c']);
   });
 });
 

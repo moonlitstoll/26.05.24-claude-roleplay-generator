@@ -701,7 +701,7 @@ export default function Home() {
   // Lock screen and headset: no long press there, so ⏮⏭ move a whole roleplay when everything plays.
   const playlistPos = playlistPosition(history, sessionId, hasVoice);
   useMediaSession({
-    title: generatedSets.length > 0 ? sessionTitle(generatedSets[0].input) : '',
+    title: generatedSets.length > 0 ? sessionTitle(generatedSets[0].input, generatedSets[0].situation) : '',
     detail: [
       playlistPos && `${playlistPos.position}/${playlistPos.count}번째 롤플레이`,
       totalSentences > 0 && currentSentenceIndex >= 0 && `${currentSentenceIndex + 1}/${totalSentences}문장`,
@@ -1464,7 +1464,7 @@ export default function Home() {
   useBackLayer(showSpeedPopup, () => setShowSpeedPopup(false));
   const headerTitle = loading
     ? progress || '만드는 중…'
-    : hasScript ? sessionTitle(generatedSets[0].input) : 'RealTalk';
+    : hasScript ? sessionTitle(generatedSets[0].input, generatedSets[0].situation) : 'RealTalk';
 
   return (
     // Pinned to the window, not sized with dvh: in the installed Android app 100dvh resolved about

@@ -23,13 +23,15 @@ const fold = (s: string) => s
   .replace(/đ/g, 'd').replace(/Đ/g, 'D')
   .toLowerCase();
 
-export function matchesTitle(input: string | undefined, query: string): boolean {
+export function matchesTitle(title: string, query: string): boolean {
   const q = fold(query).trim();
-  return !q || fold(sessionTitle(input)).includes(q);
+  return !q || fold(title).includes(q);
 }
 
 /** Starred ones first; within each group the order given (newest first). */
-export function listForScreen<T extends { id: string; input: string }>(list: T[], favorites: string[], query: string): T[] {
-  const found = list.filter(s => matchesTitle(s.input, query));
+export function listForScreen<T extends { id: string; input: string; sets?: { situation?: string }[] }>(
+  list: T[], favorites: string[], query: string,
+): T[] {
+  const found = list.filter(s => matchesTitle(sessionTitle(s.input, s.sets?.[0]?.situation), query));
   return [...found.filter(s => favorites.includes(s.id)), ...found.filter(s => !favorites.includes(s.id))];
 }

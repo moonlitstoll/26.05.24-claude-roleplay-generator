@@ -46,7 +46,7 @@ function SavedRow({ session, active, favorite, onOpen, onToggleFavorite, onDelet
           className="block w-full text-left before:content-[''] before:absolute before:inset-0 before:rounded-xl"
         >
           <span className={`line-clamp-2 text-[15px] leading-snug font-bold ${active ? 'text-indigo-900 dark:text-indigo-100' : 'text-slate-700 dark:text-slate-300'}`}>
-            {sessionTitle(session.input)}
+            {sessionTitle(session.input, session.sets[0]?.situation)}
           </span>
         </button>
         <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
