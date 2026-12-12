@@ -11,7 +11,7 @@ import {
 import { resolveModel } from '@/constants/models';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
-import { SCENE_INPUT, cleanSituation, drawDirection, scenePrompt } from './scene';
+import { SCENE_INPUT, cleanSituation, drawDirection, isMixed, scenePrompt } from './scene';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 
 export const maxDuration = 60;
@@ -24,6 +24,8 @@ const RequestSchema = z.object({
   model: z.string().optional().default(''),
   accentMode: z.string().default('all-standard'),
   mode: z.enum(['roleplay', 'analysis']).default('roleplay'),
+  // The accent the voices will have: a script without a topic is written in the same speech (cháu or con).
+  region: z.enum(['north', 'south']).default('north'),
   // Scenes of the last scripts made without a topic, newest first. The model is told to stay away from them.
   recentSituations: z.array(z.string().max(200)).max(RECENT_SITUATIONS).default([]),
 });
@@ -54,7 +56,7 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    const { input, language, count, apiKey, model: modelName, mode, recentSituations } = parsed.data;
+    const { input, language, count, apiKey, model: modelName, mode, region, recentSituations } = parsed.data;
     const selectedModel = resolveModel(modelName);
 
     console.log('[API] Script request:', { input, language, count, selectedModel });
@@ -93,13 +95,16 @@ export async function POST(req: NextRequest) {
 
     const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (makesScene ? scenePrompt(drawDirection(), recentSituations, language) : '');
+      + (makesScene ? scenePrompt(drawDirection(), recentSituations, language, region) : '');
 
     const data = await generateContentWithRetry(model, prompt, {
       validate: (result) => {
         const json = parseModelJson<DialogueResult>(result);
         if (!Array.isArray(json?.script) || !json.script.some(line => line?.text?.trim())) {
           throw new BadModelOutputError('Model returned an empty script');
+        }
+        if (makesScene && json.script.some(isMixed)) {
+          throw new BadModelOutputError('Model mixed the two languages');
         }
         return json;
       },

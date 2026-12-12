@@ -7,7 +7,9 @@ type Tie =
   | 'senior' | 'teacher' | 'sibling' | 'parent' | 'grandparent';
 
 export interface Person { age: number; gender: 'male' | 'female'; part?: string }
-export interface Direction { area: string; purpose: string; tie: Tie; a: Person; b: Person }
+/** Without `topic` the model picks the area and purpose itself; the two people are always given. */
+export interface Direction { topic?: { area: string; purpose: string }; tie: Tie; a: Person; b: Person; rough: boolean }
+export type Region = 'north' | 'south';
 
 export const AREAS = [
   '장보기', '먹고 마시기', '요리', '몸과 건강', '돈', '사는 집', '이사', '집안일', '일터', '일자리 찾기', '장사와 부업',
@@ -39,16 +41,16 @@ const TIES: Record<Tie, { weight: number; label: string; age: [number, number]; 
 };
 const TIE_DRAW = (Object.keys(TIES) as Tie[]).flatMap(tie => Array<Tie>(TIES[tie].weight).fill(tie));
 
-// One script in five gets no direction at all.
+// One script in five gets only the two people. Even then they are drawn here: left to itself the model mixed up
+// its own forms of address (a son calling himself "em" to his mother, trial of 2026-12-12).
 const FREE_SHARE = 0.2;
 
 type Random = () => number;
 const between = ([min, max]: [number, number], random: Random) => min + Math.floor(random() * (max - min + 1));
 const oneOf = <T,>(list: readonly T[], random: Random): T => list[Math.floor(random() * list.length)];
 
-/** A loose direction for the next scene, or null when the model is left entirely free. */
-export function drawDirection(random: Random = Math.random): Direction | null {
-  if (random() < FREE_SHARE) return null;
+/** Two people for the next scene and, four times in five, a loose direction. */
+export function drawDirection(random: Random = Math.random): Direction {
   const tie = oneOf(TIE_DRAW, random);
   const { age, gap, parts } = TIES[tie];
   const ageA = between(age, random);
@@ -60,11 +62,20 @@ export function drawDirection(random: Random = Math.random): Direction | null {
   let b: Person = { age: ageB, gender: lovers ? 'male' : gender(), part: parts?.[1] };
   // Either one may speak first.
   if (random() < 0.5) [a, b] = [b, a];
-  return { area: oneOf(AREAS, random), purpose: oneOf(PURPOSES, random), tie, a, b };
+  const topic = random() < FREE_SHARE ? undefined : { area: oneOf(AREAS, random), purpose: oneOf(PURPOSES, random) };
+  return { topic, tie, a, b, rough: random() < 0.5 };
 }
 
-/** How `self` speaks of themselves and to `other` in Vietnamese. */
-export function vietnameseCall(self: Person, other: Person, tie: Tie): { self: string; other: string } {
+/**
+ * How `self` speaks of themselves and to `other` in Vietnamese. Always one form each: given a choice of two,
+ * the model used both in one script. `rough`: friends say tao/mày instead of the gentler pair.
+ */
+export function vietnameseCall(
+  self: Person, other: Person, tie: Tie, region: Region = 'north', rough = false,
+): { self: string; other: string } {
+  const south = region === 'south';
+  const young = south ? 'con' : 'cháu';
+  const father = south ? 'ba' : 'bố';
   const male = other.gender === 'male';
   const selfMale = self.gender === 'male';
   const older = other.age - self.age; // above 0: the other one is older
@@ -73,7 +84,8 @@ export function vietnameseCall(self: Person, other: Person, tie: Tie): { self: s
 
   switch (tie) {
     case 'friend':
-      return { self: 'tao 또는 tớ 또는 mình', other: 'mày 또는 cậu 또는 bạn' };
+      if (rough) return { self: 'tao', other: 'mày' };
+      return south ? { self: 'mình', other: 'bạn' } : { self: 'tớ', other: 'cậu' };
     case 'date':
     case 'couple':
     case 'spouse':
@@ -88,66 +100,68 @@ export function vietnameseCall(self: Person, other: Person, tie: Tie): { self: s
         : { self: selfMale ? 'thầy' : 'cô', other: 'em' };
     case 'parent':
       return older > 0
-        ? { self: 'con', other: male ? 'bố 또는 ba' : 'mẹ' }
-        : { self: selfMale ? 'bố 또는 ba' : 'mẹ', other: 'con' };
+        ? { self: 'con', other: male ? father : 'mẹ' }
+        : { self: selfMale ? father : 'mẹ', other: 'con' };
     case 'grandparent':
       return older > 0
-        ? { self: 'cháu 또는 con', other: male ? 'ông' : 'bà' }
-        : { self: selfMale ? 'ông' : 'bà', other: 'cháu 또는 con' };
+        ? { self: young, other: male ? 'ông' : 'bà' }
+        : { self: selfMale ? 'ông' : 'bà', other: young };
   }
 
   // Everyone else goes by the age gap.
-  if (older >= 30) return { self: 'cháu 또는 con', other: 'bác' };
-  if (older >= 15) return { self: 'cháu 또는 con', other: uncleAunt(male) };
+  if (older >= 30) return { self: young, other: 'bác' };
+  if (older >= 15) return { self: young, other: uncleAunt(male) };
   if (older >= 3) return { self: 'em', other: brotherSister(male) };
   if (older > -3) {
     return Math.min(self.age, other.age) < 30 ? { self: 'mình', other: 'bạn' } : { self: 'tôi', other: brotherSister(male) };
   }
   if (older > -15) return { self: brotherSister(selfMale), other: 'em' };
-  if (older > -30) return { self: uncleAunt(selfMale), other: 'cháu 또는 con' };
-  return { self: 'bác', other: 'cháu 또는 con' };
+  if (older > -30) return { self: uncleAunt(selfMale), other: young };
+  return { self: 'bác', other: young };
 }
 
 /** Stands where a typed topic would be; the rules themselves come once, from scenePrompt. */
 export const SCENE_INPUT = '아래 [상황 정하기]에 따라 새로 지어낸 상황';
 
 /** The part of the request that asks for a new scene. `recent`: scenes made before, newest first. */
-export function scenePrompt(direction: Direction | null, recent: string[], language: string): string {
+export function scenePrompt(
+  { topic, tie, a, b, rough }: Direction, recent: string[], language: string, region: Region = 'north',
+): string {
   const vietnamese = language === 'Vietnamese';
+  const who = (p: Person) => `${p.age}세 ${p.gender === 'male' ? '남성' : '여성'}${p.part ? `(${p.part})` : ''}`;
   const rules = [
     '사용자가 상황을 적지 않았다. 대사를 쓰기 전에 상황을 새로 지어내고, 그 상황으로 대화를 쓴다.',
-    '사용자는 되도록 다양한 상황에서 현지인이 실제로 하는 말을 배우려 한다. 이 말을 쓰는 나라의 사람이 실제로 겪을 만한 일로, 장소와 사정을 구체적으로 정한다. 맨 먼저 떠오르는 흔한 상황은 버리고 다른 것을 고르되, 억지로 별나게 꾸미지 않는다.',
-    '분위기는 자유다. 다정해도 되고 다투어도 된다.',
+    `사용자는 되도록 다양한 상황에서 현지인이 실제로 하는 말을 배우려 한다. 무대는 한국이 아니라 ${vietnamese ? '베트남' : '영어를 쓰는 나라(미국, 영국, 호주 등)'}이고, 두 사람도 그 나라 사람이다. 이름, 장소, 물건, 돈, 제도를 모두 그 나라에 맞춘다.`,
+    '대화가 시작될 구체적인 까닭이 있어야 한다: 바라는 것, 전할 소식, 궁금한 일, 우스운 일, 곤란한 일처럼 무엇이든 좋다. 우연히 마주쳐 안부나 덕담만 나누는 장면은 쓰지 않는다. 맨 먼저 떠오르는 흔한 상황은 버리고 다른 것을 고르되, 억지로 별나게 꾸미지 않는다.',
+    '분위기는 자유다. 다정해도, 웃겨도, 다투어도 된다. 사과나 항의 쪽으로만 몰지 않고, 끝에서 꼭 좋게 마무리하지 않아도 된다.',
+    topic
+      ? `이번 방향: 생활 분야는 "${topic.area}", 대화에서 하는 일은 "${topic.purpose}". 방향은 실마리일 뿐이다. 서로 어울리지 않거나 더 좋은 상황이 떠오르면 바꾸거나 버려도 된다.`
+      : '이번에는 정해 준 방향이 없다. 생활 분야와 용건을 모두 자유롭게 정한다.',
+    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 지키고, 하는 일과 성격은 상황에 맞게 정한다.`,
   ];
-  if (direction) {
-    const { area, purpose, tie, a, b } = direction;
-    const who = (p: Person) => `${p.age}세 ${p.gender === 'male' ? '남성' : '여성'}${p.part ? `(${p.part})` : ''}`;
+  if (vietnamese) {
+    const ab = vietnameseCall(a, b, tie, region, rough);
+    const ba = vietnameseCall(b, a, tie, region, rough);
     rules.push(
-      `이번 방향: 생활 분야는 "${area}", 대화에서 하는 일은 "${purpose}". 방향은 실마리일 뿐이다. 서로 어울리지 않거나 더 좋은 상황이 떠오르면 바꾸거나 버려도 된다.`,
-      `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 나이·성별·사이는 지키고, 하는 일과 성격은 상황에 맞게 정한다.`,
+      `호칭: A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 한다. B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 끝까지 바꾸지 않는다. 의사(bác sĩ)처럼 직업으로 부르는 것이 자연스러운 상대만 그렇게 부른다.`,
+      `말씨: ${region === 'south' ? '남부(호찌민)' : '북부(하노이)'} 말로 통일하고 다른 지역 말을 섞지 않는다.`,
+      '번역에는 호칭을 베트남어 그대로 남기지 않는다. 한국 사람이 그 사이에서 쓰는 말로 옮기거나 뺀다.',
     );
-    if (vietnamese) {
-      const ab = vietnameseCall(a, b, tie);
-      const ba = vietnameseCall(b, a, tie);
-      const choice = `${ab.self}${ab.other}${ba.self}${ba.other}`.includes('또는')
-        ? ` '또는'이 있으면 하나만 골라 두 사람이 짝을 맞춘다${tie === 'friend' ? '(tao-mày, tớ-cậu, mình-bạn)' : ''}.`
-        : '';
-      rules.push(`호칭: A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 한다. B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다.${choice} 끝까지 바꾸지 않는다. 의사(bác sĩ)처럼 직업으로 부르는 것이 자연스러운 상대만 그렇게 부른다.`);
-    }
-  } else {
-    rules.push('이번에는 정해 준 방향이 없다. 생활 분야, 두 사람의 나이와 사이까지 모두 자유롭게 정한다.');
-    if (vietnamese) rules.push('호칭은 정한 나이와 사이에 맞는 짝(em-anh, cháu-cô, tao-mày 등)으로 쓰고 끝까지 바꾸지 않는다.');
   }
   if (recent.length > 0) {
     rules.push(`최근에 나온 상황은 아래와 같다. 장소나 용건이 이것들과 비슷한 상황은 쓰지 않는다.\n${recent.map(r => `      - ${r}`).join('\n')}`);
   }
-  rules.push('`situation`: 지어낸 상황을 저장 목록의 제목으로 쓸 한국어 한 줄. 누가 어디서 무엇 때문에 이야기하는지 알 수 있게 30자 안쪽으로 쓰고, 따옴표와 마침표는 붙이지 않는다.');
+  rules.push('`situation`: 지어낸 상황을 저장 목록의 제목으로 쓸 한국어 한 줄. 무슨 일인지 바로 알 수 있게 용건을 중심으로 25자 안쪽으로 짧게 쓴다. 나라 이름은 넣지 않고, 따옴표와 마침표는 붙이지 않는다.');
 
   return `
     **[상황 정하기]**
 ${rules.map(r => `    - ${r}`).join('\n')}
   `;
 }
+
+/** Korean inside a Vietnamese or English line (the voice cannot read it), or Vietnamese left in the translation. */
+export const isMixed = (line: { text?: string; translation?: string } | undefined) =>
+  /[가-힣]/.test(line?.text ?? '') || /[à-ỹđ]/i.test((line?.translation ?? '').normalize('NFC'));
 
 /** The model's scene line as a title: one line, no quotes or full stop. Undefined when there is nothing to show. */
 export function cleanSituation(raw: unknown): string | undefined {

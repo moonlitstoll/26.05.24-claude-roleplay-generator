@@ -1072,6 +1072,9 @@ export default function Home() {
       const newSets: GeneratedSet[] = [];
       let globalSegIdx = 0;
 
+      // Paid Vietnamese voices read in the chosen accent; the free ones have a fixed accent and stay under north.
+      const region = voiceEngine === 'gemini' && lang === 'Vietnamese' ? voiceRegion : 'north';
+
       setProgress('대본 쓰는 중…');
 
       // Stage 1: lines + translation only, so the script can be shown and voiced right away.
@@ -1082,6 +1085,7 @@ export default function Home() {
           count: mode === 'analysis' ? 0 : turnCount,
           mode, apiKey,
           model: modelType,
+          region,
           recentSituations: recentSituations(historyRef.current),
         },
         {
@@ -1113,8 +1117,6 @@ export default function Home() {
 
       setProgress('음성 만드는 중…');
 
-      // Paid Vietnamese voices read in the chosen accent; the free ones have a fixed accent and stay under north.
-      const region = voiceEngine === 'gemini' && lang === 'Vietnamese' ? voiceRegion : 'north';
       setVietnameseAccent(region);
       await generateVoices(voiceLines(scriptWithIndices), lang, () => activeSetIdRef.current !== setId, region);
 
