@@ -20,6 +20,7 @@ import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } fro
 import {
   DEFAULT_LINE_GAP, LineGap, NO_FAVORITES_NOTICE, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
   nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistFor, playlistPosition, playsOn, sessionAudio, sessionMergeKey,
+  stepLine,
 } from '../utils/playlist';
 import { lineStart, spotAt, trackLength } from '../utils/seek';
 import { usePlaybackReducer } from '../hooks/usePlaybackReducer';
@@ -549,13 +550,13 @@ export default function Home() {
 
   // --- Navigation ---
   const handleNext = React.useCallback(() => {
-    const next = getNextStep(currentSentenceIndex, totalSentences, generatedSetsRef.current, 'session');
+    const move = stepLine(currentSentenceIndex, totalSentences, i => !!getUrlForIndex(i), repeatModeRef.current, 1);
     // Past the last line when everything plays: the next roleplay.
     // (Treated like the end of the roleplay: a short press means "next line", so an unsaved script is not left.)
-    if (next && playsOn(repeatModeRef.current) && next.index <= currentSentenceIndex) roleplayNavRef.current.go(1, true);
-    else if (next) playSentence(next.index);
+    if (move && 'roleplay' in move) roleplayNavRef.current.go(1, true);
+    else if (move) playSentence(move.line);
     else setToast({ message: '이 대본에는 음성이 없어요', type: 'error' });
-  }, [currentSentenceIndex, totalSentences, getNextStep, playSentence]);
+  }, [currentSentenceIndex, totalSentences, getUrlForIndex, playSentence]);
 
   const handlePrev = React.useCallback(() => {
     const lineStart = activePlayerRef.current === 'Merged'
@@ -572,15 +573,10 @@ export default function Home() {
       audio.currentTime = lineStart;
       return;
     }
-    for (let step = 1; step <= totalSentences; step++) {
-      const index = (currentSentenceIndex - step + totalSentences * 2) % totalSentences;
-      if (getUrlForIndex(index)) {
-        // Before the first line when everything plays: the previous roleplay.
-        if (playsOn(repeatModeRef.current) && index >= currentSentenceIndex) roleplayNavRef.current.go(-1, true);
-        else playSentence(index);
-        return;
-      }
-    }
+    const move = stepLine(currentSentenceIndex, totalSentences, i => !!getUrlForIndex(i), repeatModeRef.current, -1);
+    // Before the first line when everything plays: the previous roleplay.
+    if (move && 'roleplay' in move) roleplayNavRef.current.go(-1, true);
+    else if (move) playSentence(move.line);
   }, [currentSentenceIndex, totalSentences, audioTimeline, getUrlForIndex, playSentence, activeElement, clearPendingStart]);
 
   // --- Progress Bar: moving ---
@@ -706,7 +702,9 @@ export default function Home() {
   useKeyboardShortcuts({ togglePlay, handlePrev, handleNext, toggleRepeat, cycleAnalysis });
 
   // --- Media Session ---
-  // Lock screen and headset: no long press there, so ⏮⏭ move a whole roleplay when everything plays.
+  // Lock screen and headset: ⏮⏭ move one line in every repeat mode, as a short press in the app does.
+  // Past the last line: this script's first line again ('session', 'sentence'), or the next script ('all',
+  // 'favorites'); ⏮ before the first line likewise. There is no long press there, so no jump by whole scripts.
   const playlistPos = playlistPosition(playlistFor(repeatMode, ordered, favorites), sessionId, hasVoice);
   useMediaSession({
     title: generatedSets.length > 0 ? sessionTitle(generatedSets[0].input, generatedSets[0].situation) : '',
@@ -714,8 +712,8 @@ export default function Home() {
       playlistPos && `${playlistPos.position}/${playlistPos.count}번째 대본`,
       totalSentences > 0 && currentSentenceIndex >= 0 && `${currentSentenceIndex + 1}/${totalSentences}문장`,
     ].filter(Boolean).join(' · '),
-    onPrev: () => (playsOn(repeatModeRef.current) ? roleplayNavRef.current.go(-1) : handlePrev()),
-    onNext: () => (playsOn(repeatModeRef.current) ? roleplayNavRef.current.go(1) : handleNext()),
+    onPrev: handlePrev,
+    onNext: handleNext,
   });
 
   // --- Dual Audio Event Handlers ---

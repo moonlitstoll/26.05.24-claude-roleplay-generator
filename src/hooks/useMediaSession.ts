@@ -7,7 +7,7 @@ interface MediaSessionInfo {
   title: string;
   /** e.g. "3/12번째 대본 · 7/24문장". */
   detail: string;
-  /** Lock screen and headset ⏮⏭. They have no long press, so the page decides what one press means. */
+  /** Lock screen and headset ⏮⏭: one line back or on, as a short press in the app (no long press there). */
   onPrev: () => void;
   onNext: () => void;
 }

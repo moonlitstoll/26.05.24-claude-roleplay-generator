@@ -27,6 +27,25 @@ export const NO_FAVORITES_NOTICE = '들을 수 있는 즐겨찾기가 없어서 
 /** Whether the end of a script leads on to another one. */
 export const playsOn = (mode: RepeatMode) => mode === 'all' || mode === 'favorites';
 
+/** Where a press of ⏮ or ⏭ goes: another line of this script, or the previous or next script. */
+export type LineMove = { line: number } | { roleplay: 1 | -1 } | null;
+
+/**
+ * One line back or on, skipping lines without a voice; the app's short press and the lock screen both use it.
+ * Past either end it wraps to the other end of this script ('session', 'sentence'), or moves to the previous or
+ * next script when the end of a script leads on ('all', 'favorites'). In 'sentence' the new line is then repeated.
+ * null: no line has a voice.
+ */
+export function stepLine(current: number, total: number, voiced: (index: number) => boolean, mode: RepeatMode, step: 1 | -1): LineMove {
+  for (let k = 1; k <= total; k++) {
+    const index = (((current + step * k) % total) + total) % total;
+    if (!voiced(index)) continue;
+    const wrapped = step === 1 ? index <= current : index >= current;
+    return wrapped && playsOn(mode) ? { roleplay: step } : { line: index };
+  }
+  return null;
+}
+
 /** The scripts ⏮⏭ and listening on go through. `ordered`: the saved list as it is on screen. */
 export const playlistFor = <T extends { id: string }>(mode: RepeatMode, ordered: T[], favorites: string[]): T[] =>
   (mode === 'favorites' ? ordered.filter(s => favorites.includes(s.id)) : ordered);

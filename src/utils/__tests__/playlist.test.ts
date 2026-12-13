@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   hasVoice, mergeKey, neighborRoleplay, nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed,
-  playlistFor, playlistPosition, playsOn, sessionAudio, sessionMergeKey,
+  playlistFor, playlistPosition, playsOn, sessionAudio, sessionMergeKey, stepLine,
 } from '../playlist';
+import type { LineMove, RepeatMode } from '../playlist';
 import { buildTimeline } from '../audioMerge';
 import { orderSaved, touchRecent } from '../savedList';
 
@@ -147,5 +148,48 @@ describe('buildTimeline', () => {
   });
   it('without a gap the lines follow on directly', () => {
     expect(buildTimeline([1, 2])).toEqual([{ start: 0, end: 1, index: 0 }, { start: 1, end: 3, index: 1 }]);
+  });
+});
+
+describe('stepLine: ⏮⏭ one line (app short press, lock screen, headset)', () => {
+  const all = () => true;
+  // Five lines, 0..4.
+  const cases: [RepeatMode, LineMove, LineMove][] = [
+    // mode, ⏭ on the last line, ⏮ on the first line
+    ['all', { roleplay: 1 }, { roleplay: -1 }],
+    ['favorites', { roleplay: 1 }, { roleplay: -1 }],
+    ['session', { line: 0 }, { line: 4 }],
+    ['sentence', { line: 0 }, { line: 4 }],
+  ];
+  for (const [mode, pastLast, beforeFirst] of cases) {
+    it(`${mode}: ⏭ in the middle goes to the next line`, () => {
+      expect(stepLine(2, 5, all, mode, 1)).toEqual({ line: 3 });
+    });
+    it(`${mode}: ⏮ in the middle goes to the line before`, () => {
+      expect(stepLine(2, 5, all, mode, -1)).toEqual({ line: 1 });
+    });
+    it(`${mode}: ⏭ on the last line`, () => {
+      expect(stepLine(4, 5, all, mode, 1)).toEqual(pastLast);
+    });
+    it(`${mode}: ⏮ on the first line`, () => {
+      expect(stepLine(0, 5, all, mode, -1)).toEqual(beforeFirst);
+    });
+  }
+  it('skips lines without a voice', () => {
+    const voiced = (i: number) => i !== 3;
+    expect(stepLine(2, 5, voiced, 'session', 1)).toEqual({ line: 4 });
+    expect(stepLine(4, 5, voiced, 'session', -1)).toEqual({ line: 2 });
+  });
+  it('a last voiced line counts as the end', () => {
+    const voiced = (i: number) => i <= 2;
+    expect(stepLine(2, 5, voiced, 'all', 1)).toEqual({ roleplay: 1 });
+    expect(stepLine(2, 5, voiced, 'session', 1)).toEqual({ line: 0 });
+  });
+  it('nothing to play without a voice', () => {
+    expect(stepLine(0, 5, () => false, 'session', 1)).toBeNull();
+    expect(stepLine(0, 0, all, 'session', 1)).toBeNull();
+  });
+  it('before any line was played, ⏭ starts at the first line', () => {
+    expect(stepLine(-1, 5, all, 'all', 1)).toEqual({ line: 0 });
   });
 });
