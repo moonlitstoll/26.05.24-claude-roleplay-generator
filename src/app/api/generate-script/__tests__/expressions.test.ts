@@ -22,6 +22,11 @@ describe('asking for the expressions', () => {
     expect(expressionPrompt(['bó tay'], { monologue: true })).toContain('8~12줄');
     expect(expressionPrompt(['bó tay'])).not.toContain('8~12줄');
   });
+  it('lets English verbs change, and says so only for English', () => {
+    expect(expressionPrompt(["make up one's mind"])).toContain('영어 동사만은 문법에 맞게');
+    expect(expressionPrompt(['bó tay', '상관없다'])).toContain('낱말, 순서, 성조, 시제를 바꾸지 않고');
+    expect(expressionPrompt(['bó tay', '상관없다'])).not.toContain('영어 동사');
+  });
   it('names what the last try left out', () => {
     expect(expressionPrompt(['bó tay', 'thôi kệ'], { missed: ['thôi kệ'] })).toContain('빠져 있었다. 이번에는 반드시 넣는다: "thôi kệ"');
   });
@@ -75,6 +80,18 @@ describe('checking the script', () => {
     ]);
     expect(checked.map(c => c.used)).toEqual(['bó tay', 'thôi kệ', undefined, undefined, 'bó tay', undefined]);
     expect(missedOf(checked)).toEqual(['큰일 났다', '포기하다', '괜찮다']);
+  });
+  it('takes the words settled before the lines first', () => {
+    // Trial of 2026-12-13: the report listed every expression, so the Korean one got the words of the one before it.
+    const lines = [{ text: 'Look, don\'t count your chickens before they hatch.' }, { text: "It's fine, it's no big deal." }];
+    const given = ["make up one's mind", 'no big deal', '김칫국 마시다'];
+    const report = [{ number: 1, used: 'make up my mind' }, { number: 2, used: "don't count your chickens before they hatch" }, { number: 3, used: 'no big deal' }];
+    const plan = [{ number: 3, words: "don't count your chickens before they hatch" }];
+    expect(checkExpressions(given, lines, report, plan)[2]).toEqual({ given: '김칫국 마시다', used: "don't count your chickens before they hatch" });
+    // With a topic there is no plan: another typed expression is not taken for the Korean one.
+    expect(checkExpressions(given, lines, report)[2]).toEqual({ given: '김칫국 마시다' });
+    // A plan that names words not in the lines gives way to the report.
+    expect(checkExpressions(['상관없다'], script, [{ number: 1, used: 'thôi kệ' }], [{ number: 1, words: 'kệ nó' }])[0].used).toBe('thôi kệ');
   });
   it('counts Korean as left out when the model names nothing', () => {
     expect(missedOf(checkExpressions(['상관없다'], script, undefined))).toEqual(['상관없다']);

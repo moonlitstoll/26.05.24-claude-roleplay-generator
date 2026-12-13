@@ -1,9 +1,11 @@
 // The words the user wants to learn: how the model is asked for them, and whether the script really has them.
 import { SchemaType } from '@google/generative-ai';
-import { UsedExpression, findExpression, isKorean } from '../../../utils/expressions';
+import { UsedExpression, findExpression, isEnglish, isKorean } from '../../../utils/expressions';
 
 /** What the model says it wrote for the expressions given in Korean. */
 export interface ExpressionReport { number?: number; used?: string }
+/** What the model settled before the lines, without a topic (withExpressionPlan). */
+export interface ExpressionPlan { number?: number; words?: string }
 
 const REPORT_SCHEMA = {
   type: SchemaType.ARRAY,
@@ -99,7 +101,10 @@ export function expressionPrompt(
     ...(scene ? stepRules(scene, monologue) : []),
     '사용자가 외우려고 적은 말이다. 하나도 빠짐없이 대사(`text`)에 적어도 한 번씩 쓴다. 한 줄에 둘 이상 몰아넣지 않는다. 대사에서 그 말의 뜻을 설명하지 않는다.',
     '표현을 문장에 끼워 맞추지 말고, 현지인이 그 말을 실제로 하는 순간을 만들어 그 자리에 쓴다. 평서문인 표현을 묻는 문장 속에 넣지 않는다. 그것만으로 한마디가 되는 표현은 앞뒤에 말을 붙이지 않고 따로 말하게 한다. 앞뒤 말과 이어졌을 때 문법과 뜻이 맞아야 한다.',
-    '적힌 뜻과 모양을 그대로 쓴다. 낱말, 순서, 성조, 시제를 바꾸지 않고 한 대사 안에 이어서 쓴다. 첫 글자의 대문자와 문장 부호만 달라도 된다. `~`나 `...`, `one\'s`, `sb`, `sth`, 맨 앞의 `be`처럼 사전에서 쓰는 자리 표시만 장면에 맞는 말로 바꾼다.',
+    expressions.some(isEnglish)
+      // "I finally make up my mind": told to keep the tense, the model broke the grammar (trial of 2026-12-13).
+      ? '적힌 뜻과 모양을 그대로 쓴다. 낱말, 순서, 성조를 바꾸지 않고 한 대사 안에 이어서 쓴다. 첫 글자의 대문자와 문장 부호만 달라도 된다. 영어 동사만은 문법에 맞게 시제와 인칭에 따라 바꾼다(make → made, makes). `~`나 `...`, `one\'s`, `sb`, `sth`, 맨 앞의 `be`처럼 사전에서 쓰는 자리 표시만 장면에 맞는 말로 바꾼다.'
+      : '적힌 뜻과 모양을 그대로 쓴다. 낱말, 순서, 성조, 시제를 바꾸지 않고 한 대사 안에 이어서 쓴다. 첫 글자의 대문자와 문장 부호만 달라도 된다. `~`나 `...`, `one\'s`, `sb`, `sth`, 맨 앞의 `be`처럼 사전에서 쓰는 자리 표시만 장면에 맞는 말로 바꾼다.',
     '호칭이나 지역 말씨가 이 대화와 달라도 적힌 말을 고치지 않는다. 표현이 다른 규칙과 부딪치면 표현이 먼저다. 다른 지역 말이면 그 말을 하는 사람을 그 지역 출신으로 한다.',
     '번역(`translation`)에는 표현의 실제 뜻이 드러나게 한다.',
   ];
@@ -128,15 +133,22 @@ ${rules.map(r => `    - ${r}`).join('\n')}
 
 /**
  * Which expressions the script has. What was typed in the language itself is looked up as typed. Korean cannot be,
- * so there the model's word for the meaning is taken, but the words it names must really be in a line.
+ * so there the model's word for the meaning is taken, but the words it names must really be in a line. The words it
+ * settled before the lines come first: the report it writes after them once listed every expression, so each Korean
+ * one was matched with the next one's words (trial of 2026-12-13). Words that are another typed expression are not
+ * taken for a Korean one either, unless they are written beside it ("bó tay: 두 손 들다").
  */
 export function checkExpressions(
-  expressions: string[], script: { text: string }[], report: ExpressionReport[] | undefined,
+  expressions: string[], script: { text: string }[], report: ExpressionReport[] | undefined, plan?: ExpressionPlan[],
 ): UsedExpression[] {
   const inScript = (words: string) => script.some(line => findExpression(line.text, words));
+  const typed = expressions.filter(e => !isKorean(e));
+  const isOther = (words: string, given: string) => !findExpression(given, words) && typed.some(e => findExpression(words, e));
+  const said = (list: { number?: number; words?: string; used?: string }[] | undefined, n: number) =>
+    (Array.isArray(list) ? list : []).filter(r => r?.number === n).map(r => (r.words ?? r.used)?.trim());
   return expressions.map((given, i) => {
     const used = isKorean(given)
-      ? (Array.isArray(report) ? report : []).find(r => r?.number === i + 1)?.used?.trim()
+      ? [...said(plan, i + 1), ...said(report, i + 1)].find(w => w && !isKorean(w) && !isOther(w, given) && inScript(w))
       : given;
     return used && !isKorean(used) && inScript(used) ? { given, used } : { given };
   });

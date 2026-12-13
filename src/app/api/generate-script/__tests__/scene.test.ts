@@ -265,4 +265,11 @@ describe('a scene made up from expressions alone', () => {
     expect(expressionScenePrompt([], 'Vietnamese', 'north')).toContain('cháu');
     expect(expressionScenePrompt([], 'English')).not.toContain('호칭');
   });
+  it('keeps friends\' words out of a shop, and the north out of the south', () => {
+    const south = expressionScenePrompt([], 'Vietnamese', 'south'), north = expressionScenePrompt([], 'Vietnamese', 'north');
+    for (const text of [south, north]) expect(text).toContain('손님과 점원은 친구가 아니다');
+    expect(south).toContain('nhé 대신 nha');
+    expect(north).not.toContain('nhé 대신');
+    expect(expressionScenePrompt([], 'English')).not.toContain('점원');
+  });
 });

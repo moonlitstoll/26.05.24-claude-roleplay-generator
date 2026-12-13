@@ -285,7 +285,10 @@ export function expressionScenePrompt(recent: string[], language: string, region
     MOOD_RULE,
     ...(vietnamese ? [
       `호칭: 두 사람의 나이와 사이를 정한 다음, A와 B가 자기를 부르는 말과 상대를 부르는 말을 하나씩 정한다. 처음 말을 걸 때부터 끝까지 그것만 쓰고, 같은 상대를 두 가지로 부르지 않는다. 표현에 호칭이 들어 있으면 그 호칭을 쓰는 사이로 정한다. 부모와 자녀는 ${south ? 'ba' : 'bố'}·mẹ와 con, 나이 차가 큰 어른과 젊은 사람은 ông·bà·bác·cô·chú와 ${south ? 'con' : 'cháu'}, 손위와 손아래는 anh·chị와 em, 연인과 부부는 anh과 em, 친구는 ${south ? 'mình과 bạn' : 'tớ와 cậu'}, 아주 허물없는 친구는 tao와 mày로 부른다.`,
+      // A customer and the barista called each other tớ and cậu (trial of 2026-12-13): the guide named only family and friends.
+      `가게·식당·카페에서 손님과 점원은 친구가 아니다. 점원은 손님을 나이에 따라 anh·chị 또는 ${south ? 'cô·chú' : 'bác·cô·chú'}로 부르고 자기를 em이라 하며, 손님은 점원을 em이라 부르고 자기를 anh·chị${south ? '' : '·tôi'}라고 한다. 처음 만난 어른에게는 ${south ? 'cô·chú와 con을' : 'bác·cô·chú와 cháu를'} 쓴다. ${south ? 'mình·bạn과' : 'tớ·cậu와'} tao·mày는 친구 사이에만 쓴다.`,
       speechRule(region),
+      ...(south ? ['남부 말로 쓴다: đấy 대신 đó, nhé 대신 nha, thế 대신 vậy, 문장 끝의 này 대신 nè, Vâng 대신 Dạ.'] : []),
       TRANSLATION_RULE,
     ] : []),
     ...closingRules(recent),

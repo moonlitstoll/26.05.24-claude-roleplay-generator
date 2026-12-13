@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { expressionLimit, expressionProblem, findExpression, markExpressions, parseExpressions } from '../expressions';
+import { expressionLimit, expressionProblem, findExpression, isEnglish, markExpressions, parseExpressions } from '../expressions';
 
 const has = (line: string, expression: string) => findExpression(line, expression) !== null;
 const shown = (line: string, expression: string) => findExpression(line, expression)?.map(([a, b]) => line.slice(a, b));
@@ -56,9 +56,24 @@ describe('finding an expression in a line', () => {
     expect(has("I can't.", 'can')).toBe(false);
     expect(has('Không có ai.', 'khôn')).toBe(false);
   });
-  it('keeps the form: another tense or order is another expression', () => {
-    expect(has('We broke the ice.', 'break the ice')).toBe(false);
+  it('keeps the order and the Vietnamese words as typed', () => {
+    expect(has('The ice broke.', 'break the ice')).toBe(false);
     expect(has('Tay bó rồi.', 'bó tay')).toBe(false);
+    expect(has('Bó tays rồi.', 'bó tay')).toBe(false);
+  });
+  it('lets an English verb change with the time and the person', () => {
+    expect(shown('I finally made up my mind.', "make up one's mind")).toEqual(['made up', 'mind']);
+    expect(shown('We broke the ice.', 'break the ice')).toEqual(['broke the ice']);
+    expect(has('She gives up too easily.', 'give up')).toBe(true);
+    expect(has('He stopped by yesterday.', 'stop by')).toBe(true);
+    expect(has("We're running out of milk.", 'run out of')).toBe(true);
+    expect(has('She was fed up with it.', 'be fed up with')).toBe(true);
+    expect(has('It worried me.', 'worry')).toBe(true);
+    expect(has("I can't.", 'can')).toBe(false);
+  });
+  it('tells English from Vietnamese', () => {
+    expect(['make up one\'s mind', 'not only ~ but also ~', 'No way!'].every(isEnglish)).toBe(true);
+    expect(['bó tay', 'đi đâu', '포기하다', 'give up: 포기하다', '~'].some(isEnglish)).toBe(false);
   });
   it('lets dictionary places be filled in', () => {
     expect(shown('Không chỉ rẻ mà còn ngon nữa.', 'không chỉ ~ mà còn ~')).toEqual(['Không chỉ', 'mà còn']);

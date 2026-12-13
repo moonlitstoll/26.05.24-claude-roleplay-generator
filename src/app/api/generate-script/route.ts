@@ -14,7 +14,7 @@ import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialog
 import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt } from './scene';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
-import { ExpressionReport, checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from './expressions';
+import { ExpressionPlan, ExpressionReport, checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from './expressions';
 
 export const maxDuration = 60;
 
@@ -43,6 +43,7 @@ interface DialogueResult {
   speakers: Record<string, { gender?: 'male' | 'female'; role?: string } | null>;
   script: { speaker: string; text: string; translation: string }[];
   expressions?: ExpressionReport[];
+  plan?: ExpressionPlan[];
 }
 
 /**
@@ -130,7 +131,7 @@ export async function POST(req: NextRequest) {
         .map(line => ({ ...line, text: (line.text ?? '').replace(/\s+/g, ' ').trim() }))
         .filter(line => line.text);
       // The plan stays here: the page has no use for it.
-      return { speakers: json.speakers, situation: json.situation, script, expressions: checkExpressions(expressions, script, json.expressions) };
+      return { speakers: json.speakers, situation: json.situation, script, expressions: checkExpressions(expressions, script, json.expressions, json.plan) };
     };
 
     let data = await generateContentWithRetry(
