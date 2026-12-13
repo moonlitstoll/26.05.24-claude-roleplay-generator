@@ -16,7 +16,9 @@ import { UsedExpression, expressionProblem, parseExpressions } from '../utils/ex
 import { FAVORITES_KEY, RECENT_KEY, decodeIds, orderSaved, toggleFavorite, touchRecent } from '../utils/savedList';
 import { recentSituations } from '../utils/recentSituations';
 import { sessionTitle } from '../utils/sessionTitle';
-import { LAST_POS_KEY, decodeLastPosition, encodeLastPosition, resumeIndex } from '../utils/lastPosition';
+import {
+  LAST_POS_KEY, LINE_POS_KEY, decodeLastPosition, decodeLinePositions, encodeLastPosition, rememberLine, resumeIndex, startLine,
+} from '../utils/lastPosition';
 import {
   DEFAULT_LINE_GAP, LineGap, NO_FAVORITES_NOTICE, REPEAT_MODE_NOTICE, ROLEPLAY_GAP, RepeatMode, hasVoice, lineCount, mergeKey, neighborRoleplay,
   nextRepeatMode, normalizeLineGap, normalizeRepeatMode, normalizeSpeed, playlistFor, playlistPosition, playsOn, sessionAudio, sessionMergeKey,
@@ -227,6 +229,7 @@ export default function Home() {
   const preparingRef = useRef<string | null>(null);
   const pendingStartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoplayIdRef = useRef<string | null>(null);
+  const autoplayFromRef = useRef(0);
   const lineGapRef = useRef(lineGap);
   const historyRef = useRef<SavedSession[]>([]);
   // Set further down, once the roleplay can be opened; the buttons and the end of a roleplay call it from here.
@@ -1235,10 +1238,13 @@ export default function Home() {
   // --- Session Management ---
   /**
    * `auto`: opened by listening on, not from the list. It plays at once and leaves the screen as it is.
-   * `startAt`: the line to open at (where the user was listening when the app was closed).
+   * `startAt`: the line to open at. By default the last line highlighted in this roleplay, or its first line when
+   * it was never opened or was heard to the end.
    * False when it could not be opened now.
    */
-  const loadSession = (session: SavedSession, { auto = false, startAt = 0 }: { auto?: boolean; startAt?: number } = {}) => {
+  const loadSession = (session: SavedSession, { auto = false, startAt }: { auto?: boolean; startAt?: number } = {}) => {
+    const voices = sessionAudio(session);
+    const from = startAt ?? startLine(decodeLinePositions(readLocal(LINE_POS_KEY))[session.id], lineCount(session), i => i in voices);
     autoplayIdRef.current = null;
     // The script being made would end up with this one's voices, and this one with its.
     if (loading || voiceRetrying) {
@@ -1286,7 +1292,7 @@ export default function Home() {
     if (session.audioMapSouth) setAudioUrlsSouth(restoreMap(session.audioMapSouth));
     const totalCount = session.sets.reduce((sum, s) => sum + s.script.length, 0);
     dispatch({ type: 'SET_TOTAL_SENTENCES', payload: totalCount });
-    dispatch({ type: 'SET_CURRENT_INDEX', payload: auto ? 0 : startAt });
+    dispatch({ type: 'SET_CURRENT_INDEX', payload: from });
     if (!auto) return true;
 
     // Made ahead while the last one played: the same player goes on with the new file, so the sound does not
@@ -1300,17 +1306,20 @@ export default function Home() {
       mergedUrlRef.current = prepared.url;
       mergedKeyRef.current = prepared.key;
       merged.src = prepared.url;
+      const segment = prepared.timeline.find(s => s.index === from) ?? prepared.timeline[0];
+      if (segment) merged.currentTime = segment.start;
       activePlayerRef.current = 'Merged';
       startAudio(merged);
       setMergedAudioUrl(prepared.url);
       setAudioTimeline(prepared.timeline);
       setIsMergedMode(true);
-      const first = prepared.timeline[0]?.index ?? 0;
-      currentSentenceIndexRef.current = first;
-      dispatch({ type: 'PLAY_SENTENCE', payload: { index: first } });
+      const line = segment?.index ?? 0;
+      currentSentenceIndexRef.current = line;
+      dispatch({ type: 'PLAY_SENTENCE', payload: { index: line } });
     } else {
       // Not ready: it starts line by line as soon as its voices are in place (next effect below).
       autoplayIdRef.current = session.id;
+      autoplayFromRef.current = from;
     }
     return true;
   };
@@ -1319,15 +1328,21 @@ export default function Home() {
   const loadSessionRef = useRef(loadSession);
   useEffect(() => { loadSessionRef.current = loadSession; });
 
-  // Remember where the user is listening (also while listening on through other roleplays).
+  // Remember where the user is listening (also while listening on through other roleplays), and the last line
+  // of each roleplay, which is where it opens when the user moves back to it.
   useEffect(() => {
     const value = encodeLastPosition(sessionId, currentSentenceIndex);
     if (value) writeLocal(LAST_POS_KEY, value);
+    const positions = decodeLinePositions(readLocal(LINE_POS_KEY));
+    const next = rememberLine(positions, sessionId, currentSentenceIndex);
+    if (next !== positions) writeLocal(LINE_POS_KEY, JSON.stringify(next));
   }, [sessionId, currentSentenceIndex]);
 
   useEffect(() => {
     if (!autoplayIdRef.current || autoplayIdRef.current !== sessionId) return;
-    for (let i = 0; i < totalSentences; i++) {
+    // From the line it opened at, else the next one with a voice (wrapping round to the first).
+    for (let k = 0; k < totalSentences; k++) {
+      const i = (autoplayFromRef.current + k) % totalSentences;
       if (getUrlForIndex(i)) {
         autoplayIdRef.current = null;
         playSentence(i);
@@ -1336,7 +1351,10 @@ export default function Home() {
     }
   }, [sessionId, totalSentences, getUrlForIndex, playSentence]);
 
-  /** Opens the previous or next roleplay and plays it from the top. With no other one, this one starts again. */
+  /**
+   * Opens the previous or next roleplay and plays it from its last highlighted line (the top when it was heard to
+   * the end). With no other one, this one starts again.
+   */
   /** `onItsOwn`: the end of a roleplay while listening on (not a button the user pressed). */
   const goToRoleplay = (step: 1 | -1, onItsOwn = false) => {
     clearPendingStart();
