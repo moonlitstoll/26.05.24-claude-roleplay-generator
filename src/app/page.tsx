@@ -12,6 +12,7 @@ import {
   COMPOSE_LANGUAGE_KEY, COMPOSE_MODE_KEY, ComposeLanguage, ComposeMode, TURN_COUNT_KEY,
   normalizeComposeLanguage, normalizeComposeMode, normalizeTurnCount,
 } from '../utils/composeChoices';
+import { DRILL_MODE_KEY, TOOLBAR_OPEN_KEY, VIEW_ANALYSIS_KEY, VIEW_BREAKDOWN_KEY, decodeFlag, encodeFlag } from '../utils/viewChoices';
 import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStorage } from '../utils/offline';
 import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
@@ -186,7 +187,7 @@ export default function Home() {
   const [updateNoticeClosed, setUpdateNoticeClosed] = useState(false);
 
   // --- Study Mode State ---
-  // The level and round are remembered; the modes themselves always start off.
+  // All kept on the phone (utils/viewChoices): the drill on or off, its level and round, the tool bar open.
   const [toolbarOpen, setToolbarOpen] = useState(false);
   const [drillMode, setDrillMode] = useState(false);
   // The drill has its own eye state, so it never disturbs the normal view. It starts with the sentence only:
@@ -671,8 +672,16 @@ export default function Home() {
   };
 
   const toggleDrill = () => {
-    setDrillMode(on => !on);
+    const next = !drillMode;
+    setDrillMode(next);
+    writeLocal(DRILL_MODE_KEY, encodeFlag(next));
     setDrillView(DRILL_VIEW_START);
+  };
+
+  const toggleToolbar = () => {
+    const next = !toolbarOpen;
+    setToolbarOpen(next);
+    writeLocal(TOOLBAR_OPEN_KEY, encodeFlag(next));
   };
 
   const pickDrillLevel = (level: ClozeLevel) => {
@@ -702,6 +711,8 @@ export default function Home() {
     } else {
       setShowAnalysis(next.showAnalysis);
       setShowBreakdown(next.showBreakdown);
+      writeLocal(VIEW_ANALYSIS_KEY, encodeFlag(next.showAnalysis));
+      writeLocal(VIEW_BREAKDOWN_KEY, encodeFlag(next.showBreakdown));
     }
   };
 
@@ -849,6 +860,10 @@ export default function Home() {
     setMode(normalizeComposeMode(readLocal(COMPOSE_MODE_KEY)));
     setDraftLanguage(normalizeComposeLanguage(readLocal(COMPOSE_LANGUAGE_KEY)));
     setTurnCount(normalizeTurnCount(readLocal(TURN_COUNT_KEY)));
+    setShowAnalysis(decodeFlag(readLocal(VIEW_ANALYSIS_KEY), true));
+    setShowBreakdown(decodeFlag(readLocal(VIEW_BREAKDOWN_KEY), false));
+    setDrillMode(decodeFlag(readLocal(DRILL_MODE_KEY), false));
+    setToolbarOpen(decodeFlag(readLocal(TOOLBAR_OPEN_KEY), false));
     // Open where the user was listening when the app was closed (paused: a page may not start sound by itself).
     // Not if the user already started something while the list was loading (typing a topic, settings).
     // Tracked here: the browser's own flag (userActivation.hasBeenActive) can be on from the start.
@@ -1577,7 +1592,7 @@ export default function Home() {
         onHome={openHome}
         onShowHistory={() => setShowHistory(true)}
         onOpenSettings={() => setShowAdvanced(true)}
-        onToggleToolbar={() => setToolbarOpen(open => !open)}
+        onToggleToolbar={toggleToolbar}
       />
 
       {updateAvailable && !updateNoticeClosed && (
