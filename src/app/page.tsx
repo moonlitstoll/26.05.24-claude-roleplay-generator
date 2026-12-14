@@ -8,6 +8,10 @@ import { ScriptItem, GeneratedSet, AudioMap, TimelineSegment, WordAnalysisObj } 
 import { DEFAULT_MODEL, resolveModel } from '../constants/models';
 import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, RetryInfo, userMessage } from '../utils/apiRetry';
 import { readLocal, writeLocal } from '../utils/safeStorage';
+import {
+  COMPOSE_LANGUAGE_KEY, COMPOSE_MODE_KEY, ComposeLanguage, ComposeMode, TURN_COUNT_KEY,
+  normalizeComposeLanguage, normalizeComposeMode, normalizeTurnCount,
+} from '../utils/composeChoices';
 import { isOffline, OFFLINE_MESSAGE, registerOfflineShell, requestPersistentStorage } from '../utils/offline';
 import { VoiceEngine, VoiceRegion, normalizeVoiceEngine, normalizeVoiceRegion } from '../constants/voices';
 import { ClozeLevel, normalizeClozeLevel } from '../utils/cloze';
@@ -842,6 +846,9 @@ export default function Home() {
     setFloatSide(normalizeFloatSide(readLocal('roleplay_float_side')));
     setFloatTop(clampFloatTop(readLocal('roleplay_float_top')));
     setFloatAlpha(clampFloatAlpha(readLocal('roleplay_float_alpha')));
+    setMode(normalizeComposeMode(readLocal(COMPOSE_MODE_KEY)));
+    setDraftLanguage(normalizeComposeLanguage(readLocal(COMPOSE_LANGUAGE_KEY)));
+    setTurnCount(normalizeTurnCount(readLocal(TURN_COUNT_KEY)));
     // Open where the user was listening when the app was closed (paused: a page may not start sound by itself).
     // Not if the user already started something while the list was loading (typing a topic, settings).
     // Tracked here: the browser's own flag (userActivation.hasBeenActive) can be on from the start.
@@ -1271,7 +1278,7 @@ export default function Home() {
     // Listening on must not pull the user out of the compose box or the list, nor change what they typed.
     if (!auto) {
       setHomeOpen(false);
-      setDraftLanguage(session.language as any);
+      // The language picked on the form stays as it was (kept on the phone), whatever script is opened.
       setInput(session.input === 'Random' || session.input === 'Random Topic' ? '' : session.input || '');
       setExpressionInput((session.sets[0]?.expressions ?? []).map(e => e.given).join(', '));
       setShowHistory(false);
@@ -1523,6 +1530,26 @@ export default function Home() {
   const showHome = homeOpen || (!hasScript && !loading);
   // With nothing saved the first screen is the form itself.
   const showForm = showHome && (composing || (historyLoaded && history.length === 0));
+  // The form's choices are kept on the phone: it opens with what was picked last.
+  const handleComposeModeChange = (next: ComposeMode) => {
+    setMode(next);
+    writeLocal(COMPOSE_MODE_KEY, next);
+  };
+  const handleComposeLanguageChange = (next: ComposeLanguage) => {
+    setDraftLanguage(next);
+    writeLocal(COMPOSE_LANGUAGE_KEY, next);
+  };
+  const handleTurnCountChange = (next: number) => {
+    setTurnCount(next);
+    writeLocal(TURN_COUNT_KEY, String(next));
+  };
+  /** From the list window: straight to the form for a new script. */
+  const composeFromWindow = () => {
+    setShowHistory(false);
+    setHomeOpen(true);
+    setComposing(true);
+  };
+
   const openHome = () => {
     setHomeOpen(true);
     if (!loading) setComposing(false);
@@ -1659,9 +1686,9 @@ export default function Home() {
             expressions={expressionInput}
             onExpressionsChange={setExpressionInput}
             onPasteExpressions={() => pasteInto(setExpressionInput)}
-            onModeChange={setMode}
-            onLanguageChange={setDraftLanguage}
-            onTurnCountChange={setTurnCount}
+            onModeChange={handleComposeModeChange}
+            onLanguageChange={handleComposeLanguageChange}
+            onTurnCountChange={handleTurnCountChange}
             onGenerate={handleGenerate}
             onShowHistory={() => setComposing(false)}
             onBackToScript={() => setHomeOpen(false)}
@@ -1763,6 +1790,7 @@ export default function Home() {
           onToggleFavorite={handleToggleStar}
           onDelete={handleDeleteItem}
           onClearAll={clearHistoryAll}
+          onNew={composeFromWindow}
           onClose={() => setShowHistory(false)}
         />
       )}

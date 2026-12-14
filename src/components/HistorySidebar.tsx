@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { History as HistoryIcon, Trash2, X } from 'lucide-react';
+import { History as HistoryIcon, Plus, Trash2, X } from 'lucide-react';
 import { useBackLayer } from '../hooks/useBackLayer';
 import SavedList, { SavedListProps } from './SavedList';
 
@@ -33,7 +33,14 @@ export default function HistorySidebar({ history, onClearAll, onClose, ...list }
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3">
           {history.length === 0 && (
-            <p className="text-center text-slate-500 dark:text-slate-400 py-10 text-sm">아직 저장된 대본이 없어요.</p>
+            <div className="py-10 flex flex-col items-center gap-3">
+              <p className="text-center text-slate-500 dark:text-slate-400 text-sm">아직 저장된 대본이 없어요.</p>
+              {list.onNew && (
+                <button onClick={list.onNew} className="h-10 px-4 inline-flex items-center gap-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold transition-colors">
+                  <Plus size={16} aria-hidden="true" /> 새 대본 만들기
+                </button>
+              )}
+            </div>
           )}
           {history.length > 0 && <SavedList history={history} {...list} />}
         </div>

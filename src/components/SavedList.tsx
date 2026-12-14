@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { MessageCircle, Search, Star, Trash2 } from 'lucide-react';
+import { MessageCircle, Plus, Search, Star, Trash2 } from 'lucide-react';
 import { SavedSession } from '../utils/storage';
 import { hasVoice, lineCount } from '../utils/playlist';
 import { findByTitle } from '../utils/savedList';
@@ -15,6 +15,8 @@ export interface SavedListProps {
   onOpen: (session: SavedSession) => void;
   onToggleFavorite: (id: string) => void;
   onDelete: (id: string) => void;
+  /** A '새 대본' button beside the search box (the list window; the first screen has its own big one). */
+  onNew?: () => void;
 }
 
 // 28px to see, taller to press: a near miss would open the script and stop what is playing.
@@ -87,13 +89,14 @@ function SavedRow({ session, active, favorite, onOpen, onToggleFavorite, onDelet
 
 /** Saved scripts with a search box, starred ones on top. One part for the first screen and the list window. */
 // Memoized: the page re-renders several times a second while something plays.
-export default React.memo(function SavedList({ history, activeId, favorites, onOpen, onToggleFavorite, onDelete }: SavedListProps) {
+export default React.memo(function SavedList({ history, activeId, favorites, onOpen, onToggleFavorite, onDelete, onNew }: SavedListProps) {
   const [query, setQuery] = useState('');
   const shown = useMemo(() => findByTitle(history, query), [history, query]);
 
   return (
     <>
-      <label className="flex items-center gap-2 h-10 px-3 mb-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 focus-within:border-indigo-500 dark:focus-within:border-indigo-500">
+      <div className="flex gap-2 mb-2.5">
+      <label className="flex-1 min-w-0 flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 focus-within:border-indigo-500 dark:focus-within:border-indigo-500">
         <Search size={15} className="shrink-0" aria-hidden="true" />
         {/* 16px text: a phone browser zooms the page in on a smaller one. */}
         <input
@@ -106,6 +109,15 @@ export default React.memo(function SavedList({ history, activeId, favorites, onO
           className="flex-1 min-w-0 bg-transparent outline-none text-base text-slate-900 dark:text-slate-100 placeholder:text-sm placeholder:text-slate-400 dark:placeholder:text-slate-500"
         />
       </label>
+      {onNew && (
+        <button
+          onClick={onNew}
+          className="shrink-0 h-10 px-3 inline-flex items-center gap-1 rounded-xl border border-indigo-300 dark:border-indigo-500/60 bg-indigo-50 dark:bg-indigo-500/10 text-sm font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-colors"
+        >
+          <Plus size={16} aria-hidden="true" /> 새 대본
+        </button>
+      )}
+      </div>
       {shown.length === 0 ? (
         <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">맞는 대본이 없어요. 찾는 말을 지우면 모두 보여요.</p>
       ) : (
