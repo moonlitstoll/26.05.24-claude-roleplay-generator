@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AREAS, CLOSE_SPEECH, ELDER_SPEECH, KINDS, LOCAL, PURPOSES } from '../materials';
-import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt, vietnameseCall } from '../scene';
+import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt, topicScenePrompt, drawTurn, vietnameseCall } from '../scene';
 import { SCENE_DIALOGUE_SCHEMA, getBaseInstruction } from '../prompts';
 import { RECENT_SITUATIONS, recentSituations } from '../../../../utils/recentSituations';
 
@@ -271,5 +271,53 @@ describe('a scene made up from expressions alone', () => {
     expect(south).toContain('nhé 대신 nha');
     expect(north).not.toContain('nhé 대신');
     expect(expressionScenePrompt([], 'English')).not.toContain('점원');
+  });
+});
+
+describe('a conversation on a typed topic', () => {
+  const direction = drawDirection('Vietnamese', seeded(5));
+  const TURN = drawTurn(seeded(7));
+  it('always gives a turn of events that changes the story', () => {
+    const draw = seeded(8);
+    const kinds = new Set(Array.from({ length: 200 }, () => drawTurn(draw).kind));
+    expect([...kinds].sort()).toEqual(['끝나는 모양', '뜻밖의 일', '숨은 속마음', '처한 형편']);
+    expect(topicScenePrompt('주제', direction, TURN, [], 'Vietnamese')).toContain(`이번 전개: ${TURN.who ? `${TURN.who}의 ` : ''}${TURN.kind}: "${TURN.word}"`);
+  });
+  it('keeps the topic and brings the two people drawn this time', () => {
+    const text = topicScenePrompt('식당에서 앞치마 요청', direction, TURN, [], 'Vietnamese');
+    expect(text).toContain('주제는 "식당에서 앞치마 요청"이다');
+    expect(text).toContain(`사이: ${TIES[direction.tie].label}`);
+    expect(text).toContain(`A는 ${direction.a.age}세`);
+    expect(text).toContain('A는 자기를');
+    expect(text).toContain('`situation`');
+    expect(text).not.toContain('전에 만든 장면');
+  });
+  it('lists the scenes made before on the same topic', () => {
+    expect(topicScenePrompt('주제', direction, TURN, ['가 장면', '나 장면'], 'Vietnamese')).toContain('겹치지 않게 한다.\n      - 가 장면\n      - 나 장면');
+  });
+  it('has no Vietnamese forms of address in English', () => {
+    expect(topicScenePrompt('topic', drawDirection('English', seeded(6)), TURN, [], 'English')).not.toContain('호칭');
+  });
+  it('gives other people from one request to the next', () => {
+    const draw = seeded(9);
+    const ties = new Set(Array.from({ length: 20 }, () => drawDirection('Vietnamese', draw).tie));
+    expect(ties.size).toBeGreaterThan(10);
+  });
+});
+
+describe('the scenes sent back with a request', () => {
+  const saved = [
+    { input: '식당', sets: [{ situation: '식당 1' }] },
+    { input: '', sets: [{ situation: '빈 주제 1' }] },
+    { input: 'Random', sets: [{ situation: '빈 주제 2' }] },
+    { input: '병원', sets: [{ situation: '병원 1' }] },
+    { input: ' 식당 ', sets: [{ situation: '식당 2' }] },
+  ];
+  it('are those of the same topic when one is typed', () => {
+    expect(recentSituations(saved, '식당')).toEqual(['식당 1', '식당 2']);
+  });
+  it('are those made without a topic when none is typed', () => {
+    expect(recentSituations(saved)).toEqual(['빈 주제 1', '빈 주제 2']);
+    expect(recentSituations(saved, '  ')).toEqual(['빈 주제 1', '빈 주제 2']);
   });
 });

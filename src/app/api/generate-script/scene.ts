@@ -270,6 +270,13 @@ export function scenePrompt(
   return sceneBlock([...rules, ...closingRules(recent)]);
 }
 
+/** Forms of address for when the model picks the two people itself. */
+const addressGuide = (south: boolean) => [
+  `호칭: 두 사람의 나이와 사이를 정한 다음, A와 B가 자기를 부르는 말과 상대를 부르는 말을 하나씩 정한다. 처음 말을 걸 때부터 끝까지 그것만 쓰고, 같은 상대를 두 가지로 부르지 않는다. 표현에 호칭이 들어 있으면 그 호칭을 쓰는 사이로 정한다. 부모와 자녀는 ${south ? 'ba' : 'bố'}·mẹ와 con, 나이 차가 큰 어른과 젊은 사람은 ông·bà·bác·cô·chú와 ${south ? 'con' : 'cháu'}, 손위와 손아래는 anh·chị와 em, 연인과 부부는 anh과 em, 친구는 ${south ? 'mình과 bạn' : 'tớ와 cậu'}, 아주 허물없는 친구는 tao와 mày로 부른다.`,
+  // A customer and the barista called each other tớ and cậu (trial of 2026-12-13): the guide named only family and friends.
+  `가게·식당·카페에서 손님과 점원은 친구가 아니다. 점원은 손님을 나이에 따라 anh·chị 또는 ${south ? 'cô·chú' : 'bác·cô·chú'}로 부르고 자기를 em이라 하며, 손님은 점원을 em이라 부르고 자기를 anh·chị${south ? '' : '·tôi'}라고 한다. 처음 만난 어른에게는 ${south ? 'cô·chú와 con을' : 'bác·cô·chú와 cháu를'} 쓴다. ${south ? 'mình·bạn과' : 'tớ·cậu와'} tao·mày는 친구 사이에만 쓴다.`,
+];
+
 /**
  * The same when the user gave no topic but words to use. Nobody and nothing is drawn here: told to drop what did not
  * fit the words, the model kept it and forced the words in (trials of 2026-12-12). The scene comes from the words.
@@ -284,9 +291,7 @@ export function expressionScenePrompt(recent: string[], language: string, region
     REASON_RULE,
     MOOD_RULE,
     ...(vietnamese ? [
-      `호칭: 두 사람의 나이와 사이를 정한 다음, A와 B가 자기를 부르는 말과 상대를 부르는 말을 하나씩 정한다. 처음 말을 걸 때부터 끝까지 그것만 쓰고, 같은 상대를 두 가지로 부르지 않는다. 표현에 호칭이 들어 있으면 그 호칭을 쓰는 사이로 정한다. 부모와 자녀는 ${south ? 'ba' : 'bố'}·mẹ와 con, 나이 차가 큰 어른과 젊은 사람은 ông·bà·bác·cô·chú와 ${south ? 'con' : 'cháu'}, 손위와 손아래는 anh·chị와 em, 연인과 부부는 anh과 em, 친구는 ${south ? 'mình과 bạn' : 'tớ와 cậu'}, 아주 허물없는 친구는 tao와 mày로 부른다.`,
-      // A customer and the barista called each other tớ and cậu (trial of 2026-12-13): the guide named only family and friends.
-      `가게·식당·카페에서 손님과 점원은 친구가 아니다. 점원은 손님을 나이에 따라 anh·chị 또는 ${south ? 'cô·chú' : 'bác·cô·chú'}로 부르고 자기를 em이라 하며, 손님은 점원을 em이라 부르고 자기를 anh·chị${south ? '' : '·tôi'}라고 한다. 처음 만난 어른에게는 ${south ? 'cô·chú와 con을' : 'bác·cô·chú와 cháu를'} 쓴다. ${south ? 'mình·bạn과' : 'tớ·cậu와'} tao·mày는 친구 사이에만 쓴다.`,
+      ...addressGuide(south),
       speechRule(region),
       ...(south ? ['남부 말로 쓴다: đấy 대신 đó, nhé 대신 nha, thế 대신 vậy, 문장 끝의 này 대신 nè, Vâng 대신 Dạ.'] : []),
       TRANSLATION_RULE,
@@ -304,4 +309,57 @@ export function cleanSituation(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const line = raw.replace(/\s+/g, ' ').trim().replace(/^["'“‘]+|["'”’.]+$/g, '').trim();
   return line.slice(0, 80) || undefined;
+}
+
+/** Hints that change how the story goes; one of them is always given with a typed topic. */
+const TURN_KINDS = ['뜻밖의 일', '끝나는 모양', '숨은 속마음', '처한 형편'] as const;
+
+/** One turn of events for a typed topic: something unexpected, how it ends, a hidden wish or one's situation. */
+export function drawTurn(random: Random = Math.random): Hint {
+  const kind = oneOf(TURN_KINDS, random);
+  const { personal, words } = KINDS[kind];
+  return { kind, word: oneOf(words, random), who: personal && (random() < 0.5 ? 'A' : 'B') };
+}
+
+/**
+ * A typed topic: the topic stays, but two people and a turn of events are drawn each time, with the scenes made before
+ * for the same topic, so that asking for one topic again and again gives other people and another story
+ * (2026-12-14 user's request: scripts on one topic came out alike). The tie gives way when it cannot fit the topic.
+ * In the first trial of 20 (2026-12-14) the people changed but the story did not (worried about a stain, asks, thanks),
+ * and four scripts mixed up forms of address or had a guest talk like the staff: hence the turn and the role rules.
+ */
+export function topicScenePrompt(
+  topic: string, { hints, tie, a, b, rough }: Direction, turn: Hint, recent: string[], language: string,
+  region: Region = 'north',
+): string {
+  const vietnamese = language === 'Vietnamese';
+  const south = region === 'south';
+  const who = (p: Person) => `${p.age}세 ${p.gender === 'male' ? '남성' : '여성'}${p.part ? `(${p.part})` : ''}`;
+  const hint = (h: Hint) => `${h.who ? `${h.who}의 ` : ''}${h.kind}: "${h.word}"`;
+  // One more hint at most, and none that would pull the story another way than the turn.
+  const extra = hints.find(h => !['shape', 'inner'].includes(KINDS[h.kind]?.group ?? ''));
+  const rules = [
+    `사용자가 적은 주제는 "${topic.replace(/"/g, "'")}"이다. 주제는 반드시 지킨다. 같은 주제로 여러 번 만들기 때문에, 그 주제에서 맨 먼저 떠오르는 뻔한 장면을 그대로 쓰지 말고 이번 사람과 전개로 다른 장면을 만든다. 억지로 별나게 꾸미지는 않는다.`,
+    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 이 사람들로 주제를 풀어 본다. 주제가 정해 놓은 사람(예: 주제에 손님과 점원, 엄마와 아들이 나오면)과 어긋나 도저히 맞지 않을 때만 이 사이를 버리고 주제에 맞는 사람을 정하되, 그때도 나이·성격·사정을 흔하지 않게 정한다. 일로 맺어진 사이가 일터 밖에서 만나면 둘이 왜 함께 있는지 대사에 자연스럽게 드러낸다.`,
+    `이번 전개: ${hint(turn)}. 이 전개가 대화의 중심이다. 이 일 때문에 대화가 흘러가고 끝나야 하며, "걱정 → 부탁 → 고맙다"처럼 밋밋하게 흘러가지 않는다. 전개가 주제와 도저히 맞지 않으면 비슷한 무게의 다른 전개로 바꾼다.`,
+    extra ? `곁들일 실마리: ${hint(extra)}. 이야기를 떠올리는 데만 쓰고, 주제나 전개와 어긋나면 버린다.` : '',
+    'A와 B는 정해진 사람 그대로 말한다. 그 자리의 직원 같은 다른 사람의 역할을 대신하지 않는다. 그런 사람은 대사 밖에 있다고 치거나, A나 B가 그 사람에게 말을 거는 것으로만 나온다.',
+    MOOD_RULE,
+  ].filter(Boolean);
+  if (vietnamese) {
+    const ab = vietnameseCall(a, b, tie, region, rough);
+    const ba = vietnameseCall(b, a, tie, region, rough);
+    rules.push(
+      `호칭: 위 사이를 그대로 쓰면 A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 하고 B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 사이를 바꿨으면 아래 안내대로 정한다. 어느 쪽이든 A와 B가 서로 말할 때 자기를 부르는 말과 상대를 부르는 말은 처음 정한 하나씩만 끝까지 쓴다. cô였다가 chị가 되거나 tôi였다가 em이 되는 식으로 중간에 바꾸지 않는다. 직원처럼 다른 사람에게 말할 때만 그 사람에게 맞는 호칭을 따로 쓴다.`,
+      ...addressGuide(south),
+      speechRule(region),
+      ...(south ? ['남부 말로 쓴다: đấy 대신 đó, nhé 대신 nha, thế 대신 vậy, 문장 끝의 này 대신 nè, Vâng 대신 Dạ.'] : []),
+      TRANSLATION_RULE,
+    );
+  }
+  if (recent.length > 0) {
+    rules.push(`이 주제로 전에 만든 장면은 아래와 같다. 두 사람의 사이도, 일이 흘러가는 모양(무슨 일이 생기고 어떻게 끝나는지)도 이것들과 겹치지 않게 한다.\n${recent.map(r => `      - ${r}`).join('\n')}`);
+  }
+  rules.push('`situation`: 이번 장면을 한국어 한 줄로. 누구와 누구 사이에 무슨 일이 생기는지 드러나게 30자 안쪽으로 짧게 쓴다. 따옴표와 마침표는 붙이지 않는다.');
+  return sceneBlock(rules);
 }

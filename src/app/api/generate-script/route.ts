@@ -11,7 +11,7 @@ import {
 import { resolveModel } from '@/constants/models';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
-import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt } from './scene';
+import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, drawTurn, scenePrompt, topicScenePrompt } from './scene';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
 import { ExpressionPlan, ExpressionReport, checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from './expressions';
@@ -89,12 +89,14 @@ export async function POST(req: NextRequest) {
     const isInputEmpty = !input || input.trim() === '';
     // A conversation without a topic: the model makes up the scene. A monologue keeps the open request below.
     const makesScene = isInputEmpty && mode === 'roleplay' && count > 0;
+    // A conversation on a typed topic: the topic stays, the two people and a hint are drawn, so it comes out new each time.
+    const topicScene = !isInputEmpty && mode === 'roleplay' && count > 0;
 
     const monologue = mode === 'roleplay' && count === 0;
     // Only expressions were typed: the model plans from them, and writes this one of the scenes it thinks of.
     const scene = isInputEmpty && expressions.length > 0 ? drawScene() : undefined;
 
-    const reportSchema = withExpressionReport(makesScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA, expressions);
+    const reportSchema = withExpressionReport(makesScene || topicScene ? SCENE_DIALOGUE_SCHEMA : DIALOGUE_SCHEMA, expressions);
 
     const genAI = new GoogleGenerativeAI(finalApiKey);
     const modelWithin = (timeout: number) => genAI.getGenerativeModel({
@@ -112,9 +114,10 @@ export async function POST(req: NextRequest) {
       ? "Generate a random common day-to-day scenario or a creative conflict. It is perfectly fine to use textbook topics (like ordering food, asking for directions, returning an item), BUT the dialogue MUST focus heavily on highly authentic, real-world native conversational expressions, slang, and natural flow."
       : input;
 
-    const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene);
+    const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene && !topicScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (!makesScene ? ''
+      + (topicScene ? topicScenePrompt(input.trim(), drawDirection(language), drawTurn(), recentSituations, language, region)
+        : !makesScene ? ''
         : scene ? expressionScenePrompt(recentSituations, language, region)
         : scenePrompt(drawDirection(language), recentSituations, language, region));
 
@@ -123,7 +126,7 @@ export async function POST(req: NextRequest) {
       if (!Array.isArray(json?.script) || !json.script.some(line => line?.text?.trim())) {
         throw new BadModelOutputError('Model returned an empty script');
       }
-      if (makesScene && json.script.some(isMixed)) {
+      if ((makesScene || topicScene) && json.script.some(isMixed)) {
         throw new BadModelOutputError('Model mixed the two languages');
       }
       // The model sometimes pads a line with blank lines, which would be shown and read as pauses.
@@ -157,7 +160,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ...data,
-      situation: makesScene ? cleanSituation(data.situation) : undefined,
+      situation: makesScene || topicScene ? cleanSituation(data.situation) : undefined,
       expressions: expressions.length > 0 ? data.expressions : undefined,
     });
   } catch (error: unknown) {

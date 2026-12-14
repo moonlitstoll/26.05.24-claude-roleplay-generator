@@ -1135,7 +1135,7 @@ export default function Home() {
           mode, apiKey,
           model: modelType,
           region,
-          recentSituations: recentSituations(historyRef.current),
+          recentSituations: recentSituations(historyRef.current, input),
           ...(expressions.length > 0 && { expressions }),
         },
         {
