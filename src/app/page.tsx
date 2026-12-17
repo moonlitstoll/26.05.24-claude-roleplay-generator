@@ -1164,6 +1164,9 @@ export default function Home() {
       activeSetIdRef.current = setId;
       setGeneratedSets(newSets);
       changeRecent(ids => touchRecent(ids, setId));
+      // Made: the boxes empty for the next one. A failed try keeps them, to try again.
+      setInput('');
+      setExpressionInput('');
       dispatch({ type: 'SET_TOTAL_SENTENCES', payload: globalSegIdx });
 
       // Stage 2: word analysis runs alongside audio generation and fills in as it arrives (not awaited).
@@ -1293,9 +1296,10 @@ export default function Home() {
     // Listening on must not pull the user out of the compose box or the list, nor change what they typed.
     if (!auto) {
       setHomeOpen(false);
-      // The language picked on the form stays as it was (kept on the phone), whatever script is opened.
-      setInput(session.input === 'Random' || session.input === 'Random Topic' ? '' : session.input || '');
-      setExpressionInput((session.sets[0]?.expressions ?? []).map(e => e.given).join(', '));
+      // The language picked on the form stays as it was (kept on the phone), whatever script is opened. The topic
+      // and the expressions start empty: the next script is for something new (the user, 2026-12-17).
+      setInput('');
+      setExpressionInput('');
       setShowHistory(false);
     }
     setGeneratedSets(sets);
