@@ -32,22 +32,23 @@ const GOOGLE_LANG = { Vietnamese: 'vi', English: 'en' } as const;
 
 export type SpeechLanguage = keyof typeof LANG_CODE;
 
-// The free service has one Vietnamese voice per gender, so the second speaker of a gender gets a shifted pitch.
-const FREE_VOICES: Record<SpeechLanguage, Record<Gender, [FreeVoice, FreeVoice]>> = {
+/**
+ * The free service has one Vietnamese voice per gender. Two speakers of one gender both get it as it is: a shifted
+ * pitch made the second one say words oddly (the user, 2026-12-17), so the voice follows the speaker's gender only.
+ */
+export const FREE_VOICES: Record<SpeechLanguage, Record<Gender, [string, string]>> = {
   Vietnamese: {
-    female: [{ name: 'vi-VN-HoaiMyNeural', pitch: 'default' }, { name: 'vi-VN-HoaiMyNeural', pitch: '+25Hz' }],
-    male: [{ name: 'vi-VN-NamMinhNeural', pitch: 'default' }, { name: 'vi-VN-NamMinhNeural', pitch: '-20Hz' }],
+    female: ['vi-VN-HoaiMyNeural', 'vi-VN-HoaiMyNeural'],
+    male: ['vi-VN-NamMinhNeural', 'vi-VN-NamMinhNeural'],
   },
   English: {
-    female: [{ name: 'en-US-AriaNeural', pitch: 'default' }, { name: 'en-US-JennyNeural', pitch: 'default' }],
-    male: [{ name: 'en-US-ChristopherNeural', pitch: 'default' }, { name: 'en-US-GuyNeural', pitch: 'default' }],
+    female: ['en-US-AriaNeural', 'en-US-JennyNeural'],
+    male: ['en-US-ChristopherNeural', 'en-US-GuyNeural'],
   },
 };
 const FREE_ATTEMPTS = 5;
 // No new attempt after this long: the server function itself only lives 60s.
 const FREE_BUDGET_MS = 20000;
-
-interface FreeVoice { name: string; pitch: string }
 
 export interface SpeakerVoice { gender: Gender; nth: 0 | 1 }
 type Audio = { data: string; mime: string };
@@ -139,12 +140,12 @@ export async function speakGemini(
 
 /** Free: the reader built into the Edge browser. Refuses some requests when several come at once, so it asks again. */
 export async function speakFree(text: string, language: SpeechLanguage, voice: SpeakerVoice): Promise<Audio> {
-  const { name, pitch } = FREE_VOICES[language][voice.gender][voice.nth];
+  const name = FREE_VOICES[language][voice.gender][voice.nth];
   const startedAt = Date.now();
   for (let attempt = 1; ; attempt++) {
     try {
       const reader = new EdgeTTS({
-        voice: name, lang: LANG_CODE[language], pitch,
+        voice: name, lang: LANG_CODE[language],
         outputFormat: 'audio-24khz-96kbitrate-mono-mp3', timeout: 12000,
       });
       const chunks: Buffer[] = [];
