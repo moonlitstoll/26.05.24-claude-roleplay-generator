@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { TransportButton, Transport } from './TransportButtons';
 import { FLOAT_LOOK } from './transportLooks';
 import {
-  FLOAT_EDGE, FLOAT_HIT_PAD, FLOAT_ORDER, FloatSide, clampFloatAlpha, placeFloat,
+  FLOAT_HIT_PAD, FLOAT_ORDER, clampFloatAlpha, floatLeftCss, placeFloat,
 } from '../utils/floatTransport';
 
 // One-hand buttons: translation view, prev, play, next and repeat, faint, over the script.
@@ -14,16 +14,17 @@ import {
 // Laid over the scroll area from outside, a swipe that starts on a button could not move the script;
 // inside, it scrolls as usual (and the swipe sends pointercancel, which also cancels a long press).
 // areaRef = the script scroll area, measured so the set never leaves it.
-// alphaPct = strength (setting, 10-60%). A press does not change it: turning solid hid the words behind.
+// xPct = left-right place (setting, 0 left end - 100 right end).
+// alphaPct = strength (setting, 1-60%). A press does not change it: turning solid hid the words behind.
 interface Props {
   transport: Transport;
-  side: Exclude<FloatSide, 'off'>;
+  xPct: number;
   topPct: number;
   alphaPct: number;
   areaRef: React.RefObject<HTMLDivElement | null>;
 }
 
-export default function FloatingTransport({ transport, side, topPct, alphaPct, areaRef }: Props) {
+export default function FloatingTransport({ transport, xPct, topPct, alphaPct, areaRef }: Props) {
   const [areaH, setAreaH] = useState(0);
 
   useEffect(() => {
@@ -51,11 +52,11 @@ export default function FloatingTransport({ transport, side, topPct, alphaPct, a
       <div
         role="group"
         aria-label="한 손 버튼"
-        data-float-transport={side}
+        data-float-transport
         className="absolute flex flex-col pointer-events-auto transition-opacity duration-150"
         style={{
           top: `${top - FLOAT_HIT_PAD}px`,
-          [side === 'left' ? 'left' : 'right']: `${FLOAT_EDGE - FLOAT_HIT_PAD}px`,
+          left: floatLeftCss({ xPct, size }),
           padding: `${FLOAT_HIT_PAD}px`,
           gap: `${gap}px`,
           ['--fs' as string]: `${size}px`,

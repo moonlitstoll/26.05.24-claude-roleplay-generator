@@ -11,8 +11,8 @@ import { ThemePref, THEME_OPTIONS } from '../utils/theme';
 import { isOfflineReady, offlineSupported } from '../utils/offline';
 import { LINE_GAPS, LINE_GAP_LABEL, LineGap } from '../utils/playlist';
 import {
-  FLOAT_ALPHA_MAX, FLOAT_ALPHA_MIN, FLOAT_ALPHA_STEP, FLOAT_ORDER, FLOAT_SIDES, FLOAT_SIDE_LABEL, FLOAT_TOP_MAX, FLOAT_TOP_MIN,
-  FLOAT_TOP_STEP, FloatSide, clampFloatAlpha, placeFloat,
+  FLOAT_ALPHA_MAX, FLOAT_ALPHA_MIN, FLOAT_ALPHA_STEP, FLOAT_ORDER, FLOAT_TOP_MAX, FLOAT_TOP_MIN, FLOAT_TOP_STEP,
+  FLOAT_X_MAX, FLOAT_X_MIN, FLOAT_X_STEP, clampFloatAlpha, clampFloatX, placeFloat,
 } from '../utils/floatTransport';
 
 interface AdvancedSettingsProps {
@@ -21,7 +21,8 @@ interface AdvancedSettingsProps {
   voiceEngine: VoiceEngine;
   voiceRegion: VoiceRegion;
   lineGap: LineGap;
-  floatSide: FloatSide;
+  floatOn: boolean;
+  floatX: number;
   floatTop: number;
   floatAlpha: number;
   theme: ThemePref;
@@ -30,7 +31,8 @@ interface AdvancedSettingsProps {
   onVoiceEngineChange: (engine: VoiceEngine) => void;
   onVoiceRegionChange: (region: VoiceRegion) => void;
   onLineGapChange: (gap: LineGap) => void;
-  onFloatSideChange: (side: FloatSide) => void;
+  onFloatOnChange: (on: boolean) => void;
+  onFloatXChange: (pct: number) => void;
   onFloatTopChange: (pct: number) => void;
   onFloatAlphaChange: (pct: number) => void;
   onThemeChange: (theme: ThemePref) => void;
@@ -45,7 +47,7 @@ const HINT = 'text-[11px] text-slate-500 dark:text-slate-400';
 // A small phone drawing uses the same placement (placeFloat); its script area is a usual phone height (520px).
 const PREVIEW_AREA_H = 520;
 const PREVIEW_SCALE = 0.22;
-function FloatPreview({ side, topPct, alphaPct }: { side: FloatSide; topPct: number; alphaPct: number }) {
+function FloatPreview({ xPct, topPct, alphaPct }: { xPct: number; topPct: number; alphaPct: number }) {
   const { top, size, gap } = placeFloat({ areaH: PREVIEW_AREA_H, topPct });
   const k = PREVIEW_SCALE;
   const dot = Math.round(size * k);
@@ -54,12 +56,16 @@ function FloatPreview({ side, topPct, alphaPct }: { side: FloatSide; topPct: num
       <div className="h-[10px] bg-slate-200 dark:bg-slate-700" />
       <div className="relative px-1.5 py-1.5 space-y-[5px]" style={{ height: `${Math.round(PREVIEW_AREA_H * k)}px` }}>
         {Array.from({ length: 13 }, (_, i) => (
-          <div key={i} className="h-[3px] rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
+          <div key={i} className="relative h-[3px]">
+            <div className="h-full rounded bg-slate-200 dark:bg-slate-700" style={{ width: `${[92, 70, 84, 55][i % 4]}%` }} />
+            {/* Where the copy icon of a line sits (17px from the right, 16px big, at the same scale), to show an overlap. */}
+            {i % 2 === 1 && <span data-copy-mark className="absolute right-[-2px] -top-px w-[4px] h-[4px] border border-slate-400 dark:border-slate-400" />}
+          </div>
         ))}
         <div
           data-float-preview
-          className={`absolute flex flex-col ${side === 'left' ? 'left-1' : 'right-1'}`}
-          style={{ top: `${Math.round(top * k)}px`, gap: `${Math.max(1, Math.round(gap * k))}px`, opacity: clampFloatAlpha(alphaPct) / 100 }}
+          className="absolute flex flex-col"
+          style={{ top: `${Math.round(top * k)}px`, left: `calc(2px + (100% - ${dot + 4}px) * ${clampFloatX(xPct) / 100})`, gap: `${Math.max(1, Math.round(gap * k))}px`, opacity: clampFloatAlpha(alphaPct) / 100 }}
         >
           {/* Same colours as the real buttons (FLOAT_LOOK), so the chosen strength looks about right. */}
           {FLOAT_ORDER.map(kind => (
@@ -73,8 +79,8 @@ function FloatPreview({ side, topPct, alphaPct }: { side: FloatSide; topPct: num
 }
 
 export default function AdvancedSettings({
-  apiKey, modelType, voiceEngine, voiceRegion, lineGap, floatSide, floatTop, floatAlpha, theme,
-  onApiKeyChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onLineGapChange, onFloatSideChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
+  apiKey, modelType, voiceEngine, voiceRegion, lineGap, floatOn, floatX, floatTop, floatAlpha, theme,
+  onApiKeyChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onLineGapChange, onFloatOnChange, onFloatXChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   useBackLayer(true, onClose, { modal: true });
   const [offlineReady, setOfflineReady] = useState(false);
@@ -186,23 +192,23 @@ export default function AdvancedSettings({
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
             <span className={LABEL}>한 손 버튼</span>
             <div className="flex w-full rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-              {FLOAT_SIDES.map(side => (
+              {[false, true].map(on => (
                 <button
-                  key={side}
-                  onClick={() => onFloatSideChange(side)}
-                  aria-pressed={floatSide === side}
-                  className={`flex-1 py-2 text-sm font-bold transition-colors ${floatSide === side
+                  key={String(on)}
+                  onClick={() => onFloatOnChange(on)}
+                  aria-pressed={floatOn === on}
+                  className={`flex-1 py-2 text-sm font-bold transition-colors ${floatOn === on
                     ? 'bg-indigo-600 text-white'
                     : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
                 >
-                  {FLOAT_SIDE_LABEL[side]}
+                  {on ? '켬' : '끔'}
                 </button>
               ))}
             </div>
-            <p className={`${HINT} leading-relaxed`}>번역 보기·이전·재생·다음·반복 버튼을 대본 옆에 흐리게 한 벌 더 띄워요. 아래 줄 버튼과 똑같이 움직여요.</p>
-            {floatSide !== 'off' && (
+            <p className={`${HINT} leading-relaxed`}>이전·재생·다음·반복·번역 보기 버튼을 대본 위에 흐리게 한 벌 더 띄웁니다. 아래 줄 버튼과 똑같이 움직입니다.</p>
+            {floatOn && (
               <div className="flex items-center gap-4 pt-1">
-                <FloatPreview side={floatSide} topPct={floatTop} alphaPct={floatAlpha} />
+                <FloatPreview xPct={floatX} topPct={floatTop} alphaPct={floatAlpha} />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between">
                     <label htmlFor="float-top" className={LABEL}>높이</label>
@@ -223,6 +229,24 @@ export default function AdvancedSettings({
                     <span>아래</span>
                   </div>
                   <div className="flex items-center justify-between mt-3">
+                    <label htmlFor="float-x" className={LABEL}>좌우</label>
+                    <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{floatX}%</span>
+                  </div>
+                  <input
+                    id="float-x"
+                    type="range"
+                    min={FLOAT_X_MIN}
+                    max={FLOAT_X_MAX}
+                    step={FLOAT_X_STEP}
+                    value={floatX}
+                    onChange={e => onFloatXChange(parseInt(e.target.value, 10))}
+                    className="w-full h-2 mt-3 bg-slate-100 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                  />
+                  <div className={`flex justify-between ${HINT} mt-2 font-bold px-1`}>
+                    <span>왼쪽</span>
+                    <span>오른쪽</span>
+                  </div>
+                  <div className="flex items-center justify-between mt-3">
                     <label htmlFor="float-alpha" className={LABEL}>진하기</label>
                     <span className="text-sm font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1 rounded-lg">{floatAlpha}%</span>
                   </div>
@@ -240,7 +264,7 @@ export default function AdvancedSettings({
                     <span>흐리게</span>
                     <span>진하게</span>
                   </div>
-                  <p className={`${HINT} mt-1`}>왼쪽 그림에서 자리와 진하기를 확인하세요. 눌러도 진하기는 그대로예요.</p>
+                  <p className={`${HINT} mt-1`}>왼쪽 그림의 작은 네모가 복사 버튼입니다. 겹치지 않게 좌우를 맞춰 보세요.</p>
                 </div>
               </div>
             )}

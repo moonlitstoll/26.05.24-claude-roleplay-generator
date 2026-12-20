@@ -50,8 +50,16 @@ describe('the page hands one bundle to both', () => {
     for (const word of ['handlePrev', 'handleNext', 'toggleRepeat', 'togglePlay', 'cycleAnalysis', 'isPlaying']) expect(tag, word).not.toContain(word);
   });
   it('shows the set only when turned on, inside the script scroll area', () => {
-    expect(page).toContain("floatSide !== 'off' && hasScript && !showHome");
-    expect(page).toMatch(/ref=\{scriptAreaRef\}[^\n]*overflow-y-auto">\n\s*\{floatSide !== 'off'/);
+    expect(page).toContain('{floatOn && hasScript && !showHome');
+    expect(page).toMatch(/ref=\{scriptAreaRef\}[^\n]*overflow-y-auto">\n\s*\{floatOn && /);
     expect(float).toContain('clampFloatAlpha(alphaPct) / 100');
+  });
+  it('places the set by the left-right setting', () => {
+    expect(page).toMatch(/<FloatingTransport [^>]*xPct=\{floatX\}/);
+    expect(float).toContain('left: floatLeftCss({ xPct, size }),');
+  });
+  it('only reads the old side key, never writes it', () => {
+    expect(page).toContain("readLocal('roleplay_float_side')");
+    expect(page).not.toContain("writeLocal('roleplay_float_side'");
   });
 });

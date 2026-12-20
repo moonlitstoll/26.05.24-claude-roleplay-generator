@@ -45,7 +45,7 @@ import PlaybackBar from '../components/PlaybackBar';
 import FloatingTransport from '../components/FloatingTransport';
 import type { Transport } from '../components/TransportButtons';
 import {
-  DEFAULT_FLOAT_ALPHA, DEFAULT_FLOAT_SIDE, DEFAULT_FLOAT_TOP, FloatSide, clampFloatAlpha, clampFloatTop, normalizeFloatSide,
+  DEFAULT_FLOAT_ALPHA, DEFAULT_FLOAT_TOP, DEFAULT_FLOAT_X, clampFloatAlpha, clampFloatTop, clampFloatX, readFloatOn, readFloatX,
 } from '../utils/floatTransport';
 import HistorySidebar from '../components/HistorySidebar';
 import HomePanel from '../components/HomePanel';
@@ -127,8 +127,9 @@ export default function Home() {
   const [voiceNoticeClosed, setVoiceNoticeClosed] = useState(false);
   const [voiceRetrying, setVoiceRetrying] = useState(false);
   const [lineGap, setLineGap] = useState<LineGap>(DEFAULT_LINE_GAP);
-  // One-hand buttons: side (off/left/right), height (% of the script area) and strength (%).
-  const [floatSide, setFloatSide] = useState<FloatSide>(DEFAULT_FLOAT_SIDE);
+  // One-hand buttons: on/off, left-right place (0-100%), height (% of the script area) and strength (%).
+  const [floatOn, setFloatOn] = useState(false);
+  const [floatX, setFloatX] = useState(DEFAULT_FLOAT_X);
   const [floatTop, setFloatTop] = useState(DEFAULT_FLOAT_TOP);
   const [floatAlpha, setFloatAlpha] = useState(DEFAULT_FLOAT_ALPHA);
   const scriptAreaRef = useRef<HTMLDivElement>(null);
@@ -854,7 +855,10 @@ export default function Home() {
     setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
     setFavorites(decodeIds(readLocal(FAVORITES_KEY)));
     setRecent(decodeIds(readLocal(RECENT_KEY)));
-    setFloatSide(normalizeFloatSide(readLocal('roleplay_float_side')));
+    // The old off/left/right key is only read, so the buttons stay where they were until a new value is saved.
+    const oldFloatSide = readLocal('roleplay_float_side');
+    setFloatOn(readFloatOn(readLocal('roleplay_float_on'), oldFloatSide));
+    setFloatX(readFloatX(readLocal('roleplay_float_x'), oldFloatSide));
     setFloatTop(clampFloatTop(readLocal('roleplay_float_top')));
     setFloatAlpha(clampFloatAlpha(readLocal('roleplay_float_alpha')));
     setMode(normalizeComposeMode(readLocal(COMPOSE_MODE_KEY)));
@@ -1503,9 +1507,14 @@ export default function Home() {
     writeLocal('roleplay_line_gap', String(gap));
   };
 
-  const handleFloatSideChange = (side: FloatSide) => {
-    setFloatSide(side);
-    writeLocal('roleplay_float_side', side);
+  const handleFloatOnChange = (on: boolean) => {
+    setFloatOn(on);
+    writeLocal('roleplay_float_on', String(on));
+  };
+  const handleFloatXChange = (pct: number) => {
+    const v = clampFloatX(pct);
+    setFloatX(v);
+    writeLocal('roleplay_float_x', String(v));
   };
   const handleFloatTopChange = (pct: number) => {
     const v = clampFloatTop(pct);
@@ -1688,8 +1697,8 @@ export default function Home() {
       )}
 
       <div key={showForm ? 'compose' : showHome ? 'home' : 'script'} ref={scriptAreaRef} className="flex-1 min-h-0 overflow-y-auto">
-        {floatSide !== 'off' && hasScript && !showHome && totalSentences > 0 && (
-          <FloatingTransport transport={transport} side={floatSide} topPct={floatTop} alphaPct={floatAlpha} areaRef={scriptAreaRef} />
+        {floatOn && hasScript && !showHome && totalSentences > 0 && (
+          <FloatingTransport transport={transport} xPct={floatX} topPct={floatTop} alphaPct={floatAlpha} areaRef={scriptAreaRef} />
         )}
         {showForm ? (
           <ComposePanel
@@ -1783,7 +1792,8 @@ export default function Home() {
           voiceEngine={voiceEngine}
           voiceRegion={voiceRegion}
           lineGap={lineGap}
-          floatSide={floatSide}
+          floatOn={floatOn}
+          floatX={floatX}
           floatTop={floatTop}
           floatAlpha={floatAlpha}
           theme={theme}
@@ -1792,7 +1802,8 @@ export default function Home() {
           onVoiceEngineChange={handleVoiceEngineChange}
           onVoiceRegionChange={handleVoiceRegionChange}
           onLineGapChange={handleLineGapChange}
-          onFloatSideChange={handleFloatSideChange}
+          onFloatOnChange={handleFloatOnChange}
+          onFloatXChange={handleFloatXChange}
           onFloatTopChange={handleFloatTopChange}
           onFloatAlphaChange={handleFloatAlphaChange}
           onThemeChange={setTheme}

@@ -3,14 +3,27 @@
 // what the buttons do lives in components/TransportButtons.tsx, shared with the bottom row.
 // Taken from the script app, where it was checked with real touches on the phone on 2026-12-08.
 
-// Saved setting (roleplay_float_side). Off by default: a PC does not need it, and once turned on
-// on a phone it stays on that phone.
-export const FLOAT_SIDES = ['off', 'left', 'right'] as const;
-export type FloatSide = (typeof FLOAT_SIDES)[number];
-export const DEFAULT_FLOAT_SIDE: FloatSide = 'off';
-export const FLOAT_SIDE_LABEL: Record<FloatSide, string> = { off: '끔', left: '왼쪽', right: '오른쪽' };
-export const normalizeFloatSide = (v: unknown): FloatSide =>
-  (FLOAT_SIDES as readonly unknown[]).includes(v) ? (v as FloatSide) : DEFAULT_FLOAT_SIDE;
+// On/off (roleplay_float_on) and left-right place (roleplay_float_x). Off by default: a PC does not need it,
+// and once turned on on a phone it stays on that phone.
+// 0 = left end, 100 = right end. At the right end the set covers the copy icon of each line, so the side
+// buttons became a slider that can move it inwards (user request, 2026-12-20).
+// The old off/left/right choice (roleplay_float_side) is only read: until a new value is saved, the set
+// stays where it was.
+export const FLOAT_X_MIN = 0;
+export const FLOAT_X_MAX = 100;
+export const FLOAT_X_STEP = 1;
+export const DEFAULT_FLOAT_X = 100;
+export const clampFloatX = (v: unknown): number => {
+  const n = parseFloat(String(v));
+  if (!Number.isFinite(n)) return DEFAULT_FLOAT_X;
+  return Math.min(FLOAT_X_MAX, Math.max(FLOAT_X_MIN, Math.round(n)));
+};
+export const readFloatOn = (saved: unknown, oldSide: unknown): boolean =>
+  (saved === 'true' || saved === 'false' ? saved === 'true' : oldSide === 'left' || oldSide === 'right');
+export const readFloatX = (saved: unknown, oldSide: unknown): number => {
+  if (!Number.isFinite(parseFloat(String(saved)))) return oldSide === 'left' ? FLOAT_X_MIN : DEFAULT_FLOAT_X;
+  return clampFloatX(saved);
+};
 
 // Height (roleplay_float_top): where the middle of the set sits, as % of the script area from its top.
 export const FLOAT_TOP_MIN = 10;
@@ -40,10 +53,11 @@ export const FLOAT_EDGE = 10;
 
 // Strength (roleplay_float_alpha, %): faint enough to read the script through. A press does not
 // change it (it used to turn 95% solid while pressed, which hid the words behind for that moment).
-// Above 60% the buttons hide the words underneath.
-export const FLOAT_ALPHA_MIN = 10;
+// Above 60% the buttons hide the words underneath. Down to 1% in steps of 1 (user request, 2026-12-20);
+// not 0%, because buttons nobody can see would still take the presses meant for the script.
+export const FLOAT_ALPHA_MIN = 1;
 export const FLOAT_ALPHA_MAX = 60;
-export const FLOAT_ALPHA_STEP = 10;
+export const FLOAT_ALPHA_STEP = 1;
 export const DEFAULT_FLOAT_ALPHA = 20;
 export const clampFloatAlpha = (v: unknown): number => {
   const n = parseFloat(String(v));
@@ -51,6 +65,14 @@ export const clampFloatAlpha = (v: unknown): number => {
   const stepped = Math.round(n / FLOAT_ALPHA_STEP) * FLOAT_ALPHA_STEP;
   return Math.min(FLOAT_ALPHA_MAX, Math.max(FLOAT_ALPHA_MIN, stepped));
 };
+
+// Left edge of the set (its press margin included), as CSS: the script column is a different width on
+// every device, so the browser works out the %. At 0 and 100 the buttons sit FLOAT_EDGE from that end.
+export function floatLeftCss({ xPct, size }: { xPct: unknown; size: number }): string {
+  const edge = FLOAT_EDGE - FLOAT_HIT_PAD;
+  const used = size + FLOAT_HIT_PAD * 2 + edge * 2;
+  return `calc(${edge}px + (100% - ${used}px) * ${clampFloatX(xPct) / 100})`;
+}
 
 // Margins inside the script area. The bottom one keeps clear of the progress line on top of the bottom row.
 const EDGE_TOP = 8;

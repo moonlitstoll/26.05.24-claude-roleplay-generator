@@ -2,7 +2,7 @@
 // script-area height, so changing a constant makes these fail instead of moving with it.
 import { describe, it, expect } from 'vitest';
 import {
-  placeFloat, clampFloatTop, normalizeFloatSide, FLOAT_ORDER, DEFAULT_FLOAT_ALPHA, DEFAULT_FLOAT_SIDE, clampFloatAlpha,
+  placeFloat, clampFloatTop, readFloatOn, readFloatX, clampFloatX, floatLeftCss, FLOAT_ORDER, DEFAULT_FLOAT_ALPHA, clampFloatAlpha,
 } from '../floatTransport';
 
 describe('placeFloat', () => {
@@ -31,11 +31,31 @@ describe('placeFloat', () => {
 });
 
 describe('saved values', () => {
-  it('side is off, left or right; anything else is off (the default)', () => {
-    expect(DEFAULT_FLOAT_SIDE).toBe('off');
-    expect(normalizeFloatSide('left')).toBe('left');
-    expect(normalizeFloatSide('right')).toBe('right');
-    for (const bad of [null, undefined, '', 'top', 'LEFT', 'true']) expect(normalizeFloatSide(bad), String(bad)).toBe('off');
+  it('on/off: the new value first, else the old left or right counts as on; anything else is off', () => {
+    expect(readFloatOn('true', null)).toBe(true);
+    expect(readFloatOn('false', 'right')).toBe(false);
+    expect(readFloatOn(null, 'right')).toBe(true);
+    expect(readFloatOn(null, 'left')).toBe(true);
+    for (const bad of [null, undefined, '', 'off', 'top', 'LEFT', 'true']) expect(readFloatOn(null, bad), String(bad)).toBe(false);
+    expect(readFloatOn('abc', 'right')).toBe(true);
+  });
+  it('left-right: the new value first, else the old left is 0 and the rest 100 (the same place as before)', () => {
+    expect(readFloatX('84', 'right')).toBe(84);
+    expect(readFloatX('0', 'right')).toBe(0);
+    expect(readFloatX('900', null)).toBe(100);
+    expect(readFloatX(null, 'left')).toBe(0);
+    expect(readFloatX(null, 'right')).toBe(100);
+    expect(readFloatX(null, null)).toBe(100);
+    expect(readFloatX('abc', 'left')).toBe(0);
+    expect(clampFloatX(-5)).toBe(0);
+    expect(clampFloatX(300)).toBe(100);
+    expect(clampFloatX(undefined)).toBe(100);
+  });
+  it('at both ends the buttons sit 10px in (4px without the 6px press margin)', () => {
+    // 44 + margin 6x2 + end 4x2 = 64
+    expect(floatLeftCss({ xPct: 0, size: 44 })).toBe('calc(4px + (100% - 64px) * 0)');
+    expect(floatLeftCss({ xPct: 100, size: 44 })).toBe('calc(4px + (100% - 64px) * 1)');
+    expect(floatLeftCss({ xPct: 80, size: 30 })).toBe('calc(4px + (100% - 50px) * 0.8)');
   });
   it('height is kept within 10-90, and 60 when not a number', () => {
     expect(clampFloatTop('35')).toBe(35);
@@ -44,12 +64,13 @@ describe('saved values', () => {
     expect(clampFloatTop('x')).toBe(60);
     expect(clampFloatTop(null)).toBe(60);
   });
-  it('strength is 10-60% in steps of 10, 20% by default', () => {
+  it('strength is 1-60% in steps of 1 (never 0), 20% by default', () => {
     expect(DEFAULT_FLOAT_ALPHA).toBe(20);
     expect(clampFloatAlpha('40')).toBe(40);
-    expect(clampFloatAlpha(34)).toBe(30);
-    expect(clampFloatAlpha(35)).toBe(40);
-    expect(clampFloatAlpha(5)).toBe(10);
+    expect(clampFloatAlpha(34.4)).toBe(34);
+    expect(clampFloatAlpha(3)).toBe(3);
+    expect(clampFloatAlpha(0)).toBe(1);
+    expect(clampFloatAlpha(-5)).toBe(1);
     expect(clampFloatAlpha(100)).toBe(60);
     expect(clampFloatAlpha('abc')).toBe(20);
   });
