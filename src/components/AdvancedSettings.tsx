@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Settings, X } from 'lucide-react';
 import { useBackLayer } from '../hooks/useBackLayer';
-import { MODELS, MODEL_PRICE_HINT } from '../constants/models';
+import { MODELS, MODEL_HINT, ModelChoice, VOICE_MODELS, VOICE_MODEL_HINT } from '../constants/models';
 import {
   VOICE_ENGINES, VOICE_ENGINE_HINT, VOICE_ENGINE_LABEL, VOICE_REGIONS, VOICE_REGION_LABEL, VoiceEngine, VoiceRegion,
 } from '../constants/voices';
@@ -20,6 +20,7 @@ interface AdvancedSettingsProps {
   modelType: string;
   voiceEngine: VoiceEngine;
   voiceRegion: VoiceRegion;
+  voiceModel: string;
   lineGap: LineGap;
   floatOn: boolean;
   floatX: number;
@@ -30,6 +31,7 @@ interface AdvancedSettingsProps {
   onModelChange: (model: string) => void;
   onVoiceEngineChange: (engine: VoiceEngine) => void;
   onVoiceRegionChange: (region: VoiceRegion) => void;
+  onVoiceModelChange: (model: string) => void;
   onLineGapChange: (gap: LineGap) => void;
   onFloatOnChange: (on: boolean) => void;
   onFloatXChange: (pct: number) => void;
@@ -78,9 +80,46 @@ function FloatPreview({ xPct, topPct, alphaPct }: { xPct: number; topPct: number
   );
 }
 
+/** One model of a list, each row with its price now and from January. */
+function ModelPicker({ name, hint, list, value, onChange }: {
+  name: string; hint: string; list: readonly ModelChoice[]; value: string; onChange: (id: string) => void;
+}) {
+  return (
+    <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
+      <span className={LABEL}>{name}</span>
+      <div role="radiogroup" aria-label={name} className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+        {list.map((m, i) => {
+          const on = m.id === value;
+          return (
+            <button
+              key={m.id}
+              role="radio"
+              aria-checked={on}
+              onClick={() => onChange(m.id)}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors ${i ? 'border-t border-slate-200 dark:border-slate-700' : ''} ${on
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0 text-sm font-bold">
+                <Check size={16} className={`shrink-0 ${on ? '' : 'opacity-0'}`} />
+                {m.label}
+              </span>
+              <span className="shrink-0 text-right leading-tight">
+                <span className="block text-[13px] font-bold">한 편 {m.now}</span>
+                <span className={`block text-[11px] ${on ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>{m.jan}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className={HINT}>{hint}</p>
+    </div>
+  );
+}
+
 export default function AdvancedSettings({
-  apiKey, modelType, voiceEngine, voiceRegion, lineGap, floatOn, floatX, floatTop, floatAlpha, theme,
-  onApiKeyChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onLineGapChange, onFloatOnChange, onFloatXChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
+  apiKey, modelType, voiceEngine, voiceRegion, voiceModel, lineGap, floatOn, floatX, floatTop, floatAlpha, theme,
+  onApiKeyChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onVoiceModelChange, onLineGapChange, onFloatOnChange, onFloatXChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   useBackLayer(true, onClose, { modal: true });
   const [offlineReady, setOfflineReady] = useState(false);
@@ -289,20 +328,11 @@ export default function AdvancedSettings({
             <p className={HINT}>시스템은 휴대폰·PC의 다크 모드 설정을 따라갑니다.</p>
           </div>
 
-          <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">
-            <label htmlFor="settings-model" className={LABEL}>모델</label>
-            <select
-              id="settings-model"
-              value={modelType}
-              onChange={(e) => onModelChange(e.target.value)}
-              className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-sm font-bold text-slate-900 dark:text-slate-100"
-            >
-              {MODELS.map(m => (
-                <option key={m.id} value={m.id}>{m.label} · {m.price}</option>
-              ))}
-            </select>
-            <p className={HINT}>{MODEL_PRICE_HINT}</p>
-          </div>
+          <ModelPicker name="대화 글" hint={MODEL_HINT} list={MODELS} value={modelType} onChange={onModelChange} />
+
+          {voiceEngine === 'gemini' && (
+            <ModelPicker name="목소리" hint={VOICE_MODEL_HINT} list={VOICE_MODELS} value={voiceModel} onChange={onVoiceModelChange} />
+          )}
 
           {offlineSupported() && (
             <p className={`pt-4 border-t border-slate-100 dark:border-slate-700 ${HINT}`}>

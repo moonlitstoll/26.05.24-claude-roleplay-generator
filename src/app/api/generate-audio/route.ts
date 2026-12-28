@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { resolveVoiceModel } from '@/constants/models';
 import { VOICE_ENGINES } from '@/constants/voices';
 import { DEFAULT_VOICE, pickVoices, speakFree, speakGemini, speakSpare, speechText } from '@/utils/speech';
 
@@ -24,6 +25,8 @@ const AudioRequestSchema = z.object({
   engine: z.enum(VOICE_ENGINES).default('free'),
   // Vietnamese read by the paid voice: a Hà Nội or Sài Gòn accent. Free voices have a fixed one.
   region: z.enum(['north', 'south']).default('north'),
+  // Which paid model reads; a name that is not offered becomes the default.
+  voiceModel: z.string().optional().default(''),
   apiKey: z.string().optional().default(''),
 });
 
@@ -39,6 +42,7 @@ export async function POST(req: NextRequest) {
 
     const { segments, speakers, language, engine, region } = parsed.data;
     const apiKey = process.env.GEMINI_API_KEY || parsed.data.apiKey;
+    const voiceModel = resolveVoiceModel(parsed.data.voiceModel);
     const voices = pickVoices(speakers ?? {});
 
     const voiceSegment = async ({ idx, text, speaker }: typeof segments[number]) => {
@@ -46,7 +50,7 @@ export async function POST(req: NextRequest) {
       const voice = voices[speaker] ?? DEFAULT_VOICE;
       // The paid service is only ever used when it was chosen. Each next one is tried only if the one before failed.
       const readers = [
-        ...(engine === 'gemini' && apiKey ? [{ spare: false, read: () => speakGemini(line, language, voice, apiKey, region) }] : []),
+        ...(engine === 'gemini' && apiKey ? [{ spare: false, read: () => speakGemini(line, language, voice, apiKey, voiceModel, region) }] : []),
         { spare: false, read: () => speakFree(line, language, voice) },
         { spare: true, read: () => speakSpare(line, language) },
       ];

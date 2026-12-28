@@ -5,7 +5,7 @@ import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { buildTimeline, mergeAudioToWav } from '../utils/audioMerge';
 import { saveSession, getSessions, deleteSession, clearSessions, SavedSession } from '../utils/storage';
 import { ScriptItem, GeneratedSet, AudioMap, TimelineSegment, WordAnalysisObj } from '../types';
-import { DEFAULT_MODEL, resolveModel } from '../constants/models';
+import { DEFAULT_MODEL, DEFAULT_VOICE_MODEL, resolveModel, resolveVoiceModel } from '../constants/models';
 import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, RetryInfo, userMessage } from '../utils/apiRetry';
 import { readLocal, writeLocal } from '../utils/safeStorage';
 import {
@@ -91,6 +91,7 @@ export default function Home() {
   const [expressionInput, setExpressionInput] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>('free');
+  const [voiceModel, setVoiceModel] = useState<string>(DEFAULT_VOICE_MODEL);
   const [turnCount, setTurnCount] = useState(3);
   const [mode, setMode] = useState<'roleplay' | 'analysis'>('roleplay');
   // The accent the script on screen was voiced in (saved with it); new scripts take voiceRegion.
@@ -850,6 +851,7 @@ export default function Home() {
     }
     setVoiceEngine(normalizeVoiceEngine(readLocal('roleplay_voice_engine')));
     setVoiceRegion(normalizeVoiceRegion(readLocal('roleplay_voice_region')));
+    setVoiceModel(resolveVoiceModel(readLocal('roleplay_voice_model')));
     dispatch({ type: 'SET_REPEAT_MODE', payload: normalizeRepeatMode(readLocal('roleplay_repeat_mode')) });
     dispatch({ type: 'SET_SPEED', payload: normalizeSpeed(readLocal('roleplay_playback_rate')) });
     setLineGap(normalizeLineGap(readLocal('roleplay_line_gap')));
@@ -924,7 +926,7 @@ export default function Home() {
       try {
         const data = await postJsonWithRetry<VoiceResponse>(
           '/api/generate-audio',
-          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, region, apiKey },
+          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, voiceModel, region, apiKey },
           { retries: 1, isCancelled: isStale },
         );
         if (isStale()) return;
@@ -1502,6 +1504,11 @@ export default function Home() {
     writeLocal('gemini_model_type', model);
   };
 
+  const handleVoiceModelChange = (model: string) => {
+    setVoiceModel(model);
+    writeLocal('roleplay_voice_model', model);
+  };
+
   const handleLineGapChange = (gap: LineGap) => {
     setLineGap(gap);
     writeLocal('roleplay_line_gap', String(gap));
@@ -1791,6 +1798,7 @@ export default function Home() {
           modelType={modelType}
           voiceEngine={voiceEngine}
           voiceRegion={voiceRegion}
+          voiceModel={voiceModel}
           lineGap={lineGap}
           floatOn={floatOn}
           floatX={floatX}
@@ -1801,6 +1809,7 @@ export default function Home() {
           onModelChange={handleModelChange}
           onVoiceEngineChange={handleVoiceEngineChange}
           onVoiceRegionChange={handleVoiceRegionChange}
+          onVoiceModelChange={handleVoiceModelChange}
           onLineGapChange={handleLineGapChange}
           onFloatOnChange={handleFloatOnChange}
           onFloatXChange={handleFloatXChange}

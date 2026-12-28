@@ -3,9 +3,6 @@ import { classifyGeminiError } from './gemini';
 
 export type Gender = 'male' | 'female';
 
-const SPEECH_MODEL = 'gemini-3.8-flash-lite-tts';
-// The model the regional voices were made with and compared on (2026-12-08); it reads them as heard.
-const REGION_MODEL = 'gemini-3.8-flash-tts';
 const SPEECH_TIMEOUT_MS = 25000;
 const RETRY_WAIT_MS = 1500;
 
@@ -73,8 +70,7 @@ export const speechText = (text: string) => text.replace(/[<>]/g, ' ').replace(/
 /** A plain voice by name, or a made voice by its `voice_...` id. */
 type VoicePick = { name: string } | { made: string };
 
-async function speakOnce(text: string, language: SpeechLanguage, pick: VoicePick, apiKey: string): Promise<Audio> {
-  const model = 'made' in pick ? REGION_MODEL : SPEECH_MODEL;
+async function speakOnce(text: string, language: SpeechLanguage, pick: VoicePick, apiKey: string, model: string): Promise<Audio> {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -102,14 +98,14 @@ async function speakOnce(text: string, language: SpeechLanguage, pick: VoicePick
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms + Math.random() * 500));
 
-async function speakWithRetry(text: string, language: SpeechLanguage, pick: VoicePick, apiKey: string): Promise<Audio> {
+async function speakWithRetry(text: string, language: SpeechLanguage, pick: VoicePick, apiKey: string, model: string): Promise<Audio> {
   try {
-    return await speakOnce(text, language, pick, apiKey);
+    return await speakOnce(text, language, pick, apiKey, model);
   } catch (error) {
     const failure = classifyGeminiError(error);
     if (!failure.retryable || failure.reason === 'timeout') throw error;
     await pause(RETRY_WAIT_MS);
-    return speakOnce(text, language, pick, apiKey);
+    return speakOnce(text, language, pick, apiKey, model);
   }
 }
 
@@ -120,22 +116,22 @@ export function paidVoice(language: SpeechLanguage, voice: SpeakerVoice, region?
 }
 
 /**
- * Paid, official. `regional` in the answer says a made regional voice read it. If that voice is refused (another
+ * Paid, official. `model` reads every line, made voice or plain. `regional` in the answer says a made regional voice read it. If that voice is refused (another
  * key, or it expired), the plain voice reads instead, so the line still gets a paid voice.
  */
 export async function speakGemini(
-  text: string, language: SpeechLanguage, voice: SpeakerVoice, apiKey: string, region?: VoiceRegion,
+  text: string, language: SpeechLanguage, voice: SpeakerVoice, apiKey: string, model: string, region?: VoiceRegion,
 ): Promise<Audio & { regional: boolean }> {
   const pick = paidVoice(language, voice, region);
   if ('made' in pick) {
     try {
-      return { ...(await speakWithRetry(text, language, pick, apiKey)), regional: true };
+      return { ...(await speakWithRetry(text, language, pick, apiKey, model)), regional: true };
     } catch (error) {
       if (classifyGeminiError(error).retryable) throw error;
       console.error('[Audio] regional voice refused, plain voice instead:', error instanceof Error ? error.message : error);
     }
   }
-  return { ...(await speakWithRetry(text, language, { name: VOICES[voice.gender][voice.nth] }, apiKey)), regional: false };
+  return { ...(await speakWithRetry(text, language, { name: VOICES[voice.gender][voice.nth] }, apiKey, model)), regional: false };
 }
 
 /** Free: the reader built into the Edge browser. Refuses some requests when several come at once, so it asks again. */
