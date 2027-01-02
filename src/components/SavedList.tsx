@@ -5,7 +5,7 @@ import { MessageCircle, Plus, Search, Star, Trash2 } from 'lucide-react';
 import { SavedSession } from '../utils/storage';
 import { hasVoice, lineCount } from '../utils/playlist';
 import { findByTitle } from '../utils/savedList';
-import { sessionTitle } from '../utils/sessionTitle';
+import { sessionSubtitle, sessionTitle } from '../utils/sessionTitle';
 
 export interface SavedListProps {
   /** In the order to show. The same order plays (orderSaved). */
@@ -29,6 +29,7 @@ function SavedRow({ session, active, favorite, onOpen, onToggleFavorite, onDelet
 } & Pick<SavedListProps, 'onOpen' | 'onToggleFavorite' | 'onDelete'>) {
   const voiced = hasVoice(session);
   const made = new Date(session.timestamp);
+  const subtitle = sessionSubtitle(session);
   return (
     <li
       className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl border transition-colors ${active
@@ -51,6 +52,7 @@ function SavedRow({ session, active, favorite, onOpen, onToggleFavorite, onDelet
           <span className={`line-clamp-2 text-[15px] leading-snug font-bold ${active ? 'text-indigo-900 dark:text-indigo-100' : 'text-slate-700 dark:text-slate-300'}`}>
             {sessionTitle(session.input, session.sets[0]?.situation)}
           </span>
+          {subtitle && <span className="block truncate text-[13px] leading-snug text-slate-600 dark:text-slate-400">{subtitle}</span>}
         </button>
         <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <span className="min-w-0 flex items-center gap-1.5 whitespace-nowrap">
