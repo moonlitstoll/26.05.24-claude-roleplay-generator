@@ -44,6 +44,10 @@ export function classifyGeminiError(error: unknown): GeminiFailure {
     if (error instanceof BadModelOutputError) {
         return { reason: 'bad_output', retryable: true, status: 502, message };
     }
+    // Refused for its content: the same text is refused again, so the user has to change it.
+    if (/\bwas blocked\b/.test(message)) {
+        return { reason: 'bad_request', retryable: false, status: 400, message };
+    }
     if (status === 429 || /Resource exhausted|Too Many Requests/i.test(message)) {
         return { reason: 'rate_limit', retryable: true, status: 429, message };
     }
@@ -121,8 +125,13 @@ export async function generateContentWithRetry<T = GenerateContentResult>(
     throw lastError;
 }
 
+// The SDK throws for SAFETY, RECITATION and LANGUAGE by itself ("... was blocked due to ..."), but reads these as an empty answer.
+const BLOCKED_FINISHES = ['PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'];
+
 /** Parses the model's JSON answer; a broken answer becomes a retryable BadModelOutputError. */
 export function parseModelJson<T>(result: GenerateContentResult): T {
+    const finish = String(result.response.candidates?.[0]?.finishReason);
+    if (BLOCKED_FINISHES.includes(finish)) throw new Error(`Candidate was blocked due to ${finish}`);
     let text = result.response.text();
     if (text.includes('```')) {
         text = text.replace(/```json|```/g, '').trim();
