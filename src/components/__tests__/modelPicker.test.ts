@@ -7,9 +7,9 @@ import AdvancedSettings from '../AdvancedSettings';
 const nothing = () => {};
 const draw = (voiceEngine: 'free' | 'gemini', voiceModel = 'gemini-3.8-flash-lite-tts', modelType = 'gemini-3.1-flash-lite') =>
   renderToStaticMarkup(createElement(AdvancedSettings, {
-    apiKey: '', modelType, voiceEngine, voiceRegion: 'north', voiceModel, lineGap: 0.2,
+    apiKey: '', accessPassword: '', modelType, voiceEngine, voiceRegion: 'north', voiceModel, lineGap: 0.2,
     floatOn: false, floatX: 100, floatTop: 60, floatAlpha: 20, theme: 'dark',
-    onApiKeyChange: nothing, onModelChange: nothing, onVoiceEngineChange: nothing, onVoiceRegionChange: nothing,
+    onApiKeyChange: nothing, onAccessPasswordChange: nothing, onModelChange: nothing, onVoiceEngineChange: nothing, onVoiceRegionChange: nothing,
     onVoiceModelChange: nothing, onLineGapChange: nothing, onFloatOnChange: nothing, onFloatXChange: nothing,
     onFloatTopChange: nothing, onFloatAlphaChange: nothing, onThemeChange: nothing, onClose: nothing,
   }));

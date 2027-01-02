@@ -17,6 +17,7 @@ import {
 
 interface AdvancedSettingsProps {
   apiKey: string;
+  accessPassword: string;
   modelType: string;
   voiceEngine: VoiceEngine;
   voiceRegion: VoiceRegion;
@@ -28,6 +29,7 @@ interface AdvancedSettingsProps {
   floatAlpha: number;
   theme: ThemePref;
   onApiKeyChange: (key: string) => void;
+  onAccessPasswordChange: (password: string) => void;
   onModelChange: (model: string) => void;
   onVoiceEngineChange: (engine: VoiceEngine) => void;
   onVoiceRegionChange: (region: VoiceRegion) => void;
@@ -118,8 +120,8 @@ function ModelPicker({ name, hint, list, value, onChange }: {
 }
 
 export default function AdvancedSettings({
-  apiKey, modelType, voiceEngine, voiceRegion, voiceModel, lineGap, floatOn, floatX, floatTop, floatAlpha, theme,
-  onApiKeyChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onVoiceModelChange, onLineGapChange, onFloatOnChange, onFloatXChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
+  apiKey, accessPassword, modelType, voiceEngine, voiceRegion, voiceModel, lineGap, floatOn, floatX, floatTop, floatAlpha, theme,
+  onApiKeyChange, onAccessPasswordChange, onModelChange, onVoiceEngineChange, onVoiceRegionChange, onVoiceModelChange, onLineGapChange, onFloatOnChange, onFloatXChange, onFloatTopChange, onFloatAlphaChange, onThemeChange, onClose,
 }: AdvancedSettingsProps) {
   useBackLayer(true, onClose, { modal: true });
   const [offlineReady, setOfflineReady] = useState(false);
@@ -167,6 +169,20 @@ export default function AdvancedSettings({
               />
               <Check size={18} className={`absolute right-4 top-1/2 -translate-y-1/2 text-emerald-500 dark:text-emerald-400 transition-all ${apiKey.length > 20 ? 'opacity-100' : 'opacity-0'}`} />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="settings-password" className={`block ${LABEL}`}>접속 비밀번호</label>
+            <input
+              id="settings-password"
+              type="password"
+              autoComplete="off"
+              value={accessPassword}
+              onChange={(e) => onAccessPasswordChange(e.target.value)}
+              placeholder="비밀번호 입력"
+              className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 outline-none transition-all font-mono text-sm text-slate-900 dark:text-slate-100"
+            />
+            <p className={HINT}>서버에 넣어 둔 키로 만들 때만 필요해요. 위에 내 키를 넣었으면 비워 두세요. 한 번 넣으면 기억해요.</p>
           </div>
 
           <div className="space-y-2 pt-4 border-t border-slate-100 dark:border-slate-700">

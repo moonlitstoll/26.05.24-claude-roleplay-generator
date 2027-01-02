@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { resolveVoiceModel } from '@/constants/models';
+import { chooseKey } from '@/utils/serverKey';
 import { VOICE_ENGINES } from '@/constants/voices';
 import { DEFAULT_VOICE, pickVoices, speakFree, speakGemini, speakSpare, speechText } from '@/utils/speech';
 
@@ -28,6 +29,8 @@ const AudioRequestSchema = z.object({
   // Which paid model reads; a name that is not offered becomes the default.
   voiceModel: z.string().optional().default(''),
   apiKey: z.string().optional().default(''),
+  // Lets the key kept on the server be used.
+  password: z.string().optional().default(''),
 });
 
 export async function POST(req: NextRequest) {
@@ -41,7 +44,9 @@ export async function POST(req: NextRequest) {
     }
 
     const { segments, speakers, language, engine, region } = parsed.data;
-    const apiKey = process.env.GEMINI_API_KEY || parsed.data.apiKey;
+    const { key: apiKey, refused } = chooseKey(parsed.data);
+    // The free voices use no key, so they need no password.
+    if (refused && engine === 'gemini') return NextResponse.json(refused, { status: 401 });
     const voiceModel = resolveVoiceModel(parsed.data.voiceModel);
     const voices = pickVoices(speakers ?? {});
 

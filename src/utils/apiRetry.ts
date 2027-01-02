@@ -9,6 +9,8 @@ export type FailReason =
   | 'network'
   | 'bad_output'
   | 'bad_request'
+  | 'password_missing'
+  | 'password_wrong'
   | 'other';
 
 export class ApiError extends Error {
@@ -31,6 +33,8 @@ export const FAIL_REASON_LABEL: Record<FailReason, string> = {
   network: '연결 끊김',
   bad_output: '답 형식 오류',
   bad_request: '요청 오류',
+  password_missing: '비밀번호 없음',
+  password_wrong: '비밀번호 다름',
   other: '오류',
 };
 
@@ -43,8 +47,15 @@ const FAIL_REASON_MESSAGE: Record<FailReason, string> = {
   network: '연결이 끊겼어요. 인터넷을 확인해 주세요.',
   bad_output: 'AI 답을 읽지 못했어요. 다시 해 주세요.',
   bad_request: '요청을 처리하지 못했어요. 입력 내용을 확인해 주세요.',
+  password_missing: '접속 비밀번호를 설정에 넣어 주세요.',
+  password_wrong: '접속 비밀번호가 맞지 않아요. 설정에서 다시 넣어 주세요.',
   other: '문제가 생겼어요. 다시 해 주세요.',
 };
+
+/** Refused for the password: only the settings can fix it. */
+export const isPasswordError = (e: unknown) => e instanceof ApiError && (e.reason === 'password_missing' || e.reason === 'password_wrong');
+export const isSettingsMessage = (message: string | null) =>
+  message === API_KEY_MESSAGE || message === FAIL_REASON_MESSAGE.password_missing || message === FAIL_REASON_MESSAGE.password_wrong;
 
 /** The sentence shown to the user for a failed request. Raw server text stays in the console. */
 export function userMessage(e: unknown): string {

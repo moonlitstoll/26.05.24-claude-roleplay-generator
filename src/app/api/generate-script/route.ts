@@ -9,6 +9,7 @@ import {
   GEMINI_REQUEST_TIMEOUT_MS,
 } from '@/utils/gemini';
 import { resolveModel } from '@/constants/models';
+import { chooseKey } from '@/utils/serverKey';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
 import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, drawTurn, scenePrompt, topicScenePrompt } from './scene';
@@ -27,6 +28,8 @@ const RequestSchema = z.object({
   language: z.enum(['Vietnamese', 'English']).default('Vietnamese'),
   count: z.number().int().min(0).max(10).default(3),
   apiKey: z.string().optional().default(''),
+  // Lets the key kept on the server be used.
+  password: z.string().optional().default(''),
   model: z.string().optional().default(''),
   accentMode: z.string().default('all-standard'),
   mode: z.enum(['roleplay', 'analysis']).default('roleplay'),
@@ -67,22 +70,21 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    const { input, language, count, apiKey, model: modelName, mode, region, recentSituations } = parsed.data;
+    const { input, language, count, model: modelName, mode, region, recentSituations } = parsed.data;
     // Sentence analysis takes the text as it is; there is nothing to put words into.
     const expressions = mode === 'roleplay' ? parsed.data.expressions : [];
     const selectedModel = resolveModel(modelName);
 
     console.log('[API] Script request:', { input, language, count, selectedModel });
 
-    // Server env var takes priority; client key is fallback only when no server key exists
-    const finalApiKey = process.env.GEMINI_API_KEY || apiKey;
+    // The server key comes first, for those who know the password; then the key typed in the settings.
+    const { key: finalApiKey, refused } = chooseKey(parsed.data);
+    if (refused) return NextResponse.json(refused, { status: 401 });
 
     if (!finalApiKey || finalApiKey === 'YOUR_GEMINI_API_KEY') {
       return NextResponse.json({
         error: 'Gemini API Key is currently missing.',
-        details: process.env.GEMINI_API_KEY
-          ? 'Server API key is misconfigured. Please contact the administrator.'
-          : 'Please enter a valid API Key in the settings panel.'
+        details: 'Please enter a valid API Key in the settings panel.'
       }, { status: 400 });
     }
 

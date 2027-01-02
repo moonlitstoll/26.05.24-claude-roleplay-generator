@@ -39,6 +39,7 @@ A Next.js-based AI application that generates roleplay scripts and realistic aud
       cp .env.example .env
       ```
     - Add your Gemini API Key to `GEMINI_API_KEY` (or input it directly in the UI settings).
+    - Set `APP_PASSWORD` too. The server key is used only for requests that carry this password (typed once in the UI settings); without `APP_PASSWORD` it is not used at all. A key typed in the UI settings needs no password.
 
 4.  **Important Note on FFmpeg**:
     This project uses `ffmpeg-static` and `ffprobe-static`.

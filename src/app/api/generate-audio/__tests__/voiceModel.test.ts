@@ -13,7 +13,6 @@ let refuseMade: boolean;
 beforeEach(() => {
   calls = [];
   refuseMade = false;
-  vi.stubEnv('GEMINI_API_KEY', 'test-key');
   vi.stubGlobal('fetch', async (url: string, init: { body: string }) => {
     const { voiceConfig } = JSON.parse(init.body).generationConfig.speechConfig;
     calls.push({ model: String(url).match(/models\/([^:]+):/)![1], voice: voiceConfig.voice ?? voiceConfig.prebuiltVoiceConfig.voiceName });
@@ -30,7 +29,7 @@ afterEach(() => {
 const ask = async (body: object) => {
   const res = await POST(new NextRequest('http://localhost/api/generate-audio', {
     method: 'POST',
-    body: JSON.stringify({ segments: [{ idx: 0, text: 'Chào em', speaker: 'A' }], speakers: { A: { gender: 'female' } }, engine: 'gemini', ...body }),
+    body: JSON.stringify({ segments: [{ idx: 0, text: 'Chào em', speaker: 'A' }], speakers: { A: { gender: 'female' } }, engine: 'gemini', apiKey: 'test-key', ...body }),
   }));
   expect(res.status).toBe(200);
   return (await res.json()).segments[0];

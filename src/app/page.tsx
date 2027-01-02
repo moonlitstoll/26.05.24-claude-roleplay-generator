@@ -6,7 +6,7 @@ import { buildTimeline, mergeAudioToWav } from '../utils/audioMerge';
 import { saveSession, getSessions, deleteSession, clearSessions, SavedSession } from '../utils/storage';
 import { ScriptItem, GeneratedSet, AudioMap, TimelineSegment, WordAnalysisObj } from '../types';
 import { DEFAULT_MODEL, DEFAULT_VOICE_MODEL, resolveModel, resolveVoiceModel } from '../constants/models';
-import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, RetryInfo, userMessage } from '../utils/apiRetry';
+import { postJsonWithRetry, ApiError, FAIL_REASON_LABEL, RetryInfo, isPasswordError, isSettingsMessage, userMessage } from '../utils/apiRetry';
 import { readLocal, writeLocal } from '../utils/safeStorage';
 import {
   COMPOSE_LANGUAGE_KEY, COMPOSE_MODE_KEY, ComposeLanguage, ComposeMode, TURN_COUNT_KEY,
@@ -90,6 +90,8 @@ export default function Home() {
   const [input, setInput] = useState('');
   const [expressionInput, setExpressionInput] = useState('');
   const [apiKey, setApiKey] = useState('');
+  // Sent with each request: the server lends its own key only to those who know it.
+  const [accessPassword, setAccessPassword] = useState('');
   const [voiceEngine, setVoiceEngine] = useState<VoiceEngine>('free');
   const [voiceModel, setVoiceModel] = useState<string>(DEFAULT_VOICE_MODEL);
   const [turnCount, setTurnCount] = useState(3);
@@ -842,6 +844,7 @@ export default function Home() {
   useEffect(() => {
     const storedKey = readLocal('gemini_api_key');
     if (storedKey) setApiKey(storedKey);
+    setAccessPassword(readLocal('roleplay_access_password') ?? '');
     // A stored model that is no longer offered (e.g. the retired gemini-2.0-flash) falls back to the default.
     const storedModel = readLocal('gemini_model_type');
     if (storedModel) {
@@ -895,6 +898,11 @@ export default function Home() {
     writeLocal('gemini_api_key', key);
   };
 
+  const handleAccessPasswordChange = (password: string) => {
+    setAccessPassword(password);
+    writeLocal('roleplay_access_password', password);
+  };
+
   const loadHistory = async () => {
     const sessions = (await getSessions()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
     setHistory(sessions);
@@ -926,7 +934,7 @@ export default function Home() {
       try {
         const data = await postJsonWithRetry<VoiceResponse>(
           '/api/generate-audio',
-          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, voiceModel, region, apiKey },
+          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, voiceModel, region, apiKey, password: accessPassword },
           { retries: 1, isCancelled: isStale },
         );
         if (isStale()) return;
@@ -941,6 +949,7 @@ export default function Home() {
         setSpareLines(prev => [...prev.filter(i => !settled.has(i)), ...made.filter(s => s.spare).map(s => s.idx)]);
       } catch (e) {
         console.error('[Voice] request failed:', e);
+        if (!isStale() && isPasswordError(e)) showError(userMessage(e));
       }
     };
 
@@ -1003,7 +1012,7 @@ export default function Home() {
       try {
         const data = await postJsonWithRetry<AnalysisResponse>(
           '/api/generate-analysis',
-          { language: lang, apiKey, model: modelType, lines, targets: batch },
+          { language: lang, apiKey, password: accessPassword, model: modelType, lines, targets: batch },
           {
             isCancelled: isStale,
             onRetry: (info: RetryInfo) => {
@@ -1138,7 +1147,7 @@ export default function Home() {
         {
           input, language: lang,
           count: mode === 'analysis' ? 0 : turnCount,
-          mode, apiKey,
+          mode, apiKey, password: accessPassword,
           model: modelType,
           region,
           recentSituations: recentSituations(historyRef.current, input),
@@ -1191,8 +1200,8 @@ export default function Home() {
       console.error(error);
       isGeneratingRef.current = false;
       const message = userMessage(error);
-      // A bad key or a bad request fails the same way again; anything else is worth one more try.
-      showError(message, message !== API_KEY_MESSAGE && !(error instanceof ApiError && error.reason === 'bad_request'));
+      // A bad key or password or a bad request fails the same way again; anything else is worth one more try.
+      showError(message, !isSettingsMessage(message) && !(error instanceof ApiError && error.reason === 'bad_request'));
     } finally {
       setLoading(false);
       setAudioLoading(false);
@@ -1632,7 +1641,7 @@ export default function Home() {
         <div role="alert" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs sm:text-sm">
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">{error}</span>
-          {error === API_KEY_MESSAGE && (
+          {isSettingsMessage(error) && (
             <button onClick={() => setShowAdvanced(true)} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
               설정 열기
             </button>
@@ -1795,6 +1804,7 @@ export default function Home() {
       {showAdvanced && (
         <AdvancedSettings
           apiKey={apiKey}
+          accessPassword={accessPassword}
           modelType={modelType}
           voiceEngine={voiceEngine}
           voiceRegion={voiceRegion}
@@ -1806,6 +1816,7 @@ export default function Home() {
           floatAlpha={floatAlpha}
           theme={theme}
           onApiKeyChange={handleApiKeyChange}
+          onAccessPasswordChange={handleAccessPasswordChange}
           onModelChange={handleModelChange}
           onVoiceEngineChange={handleVoiceEngineChange}
           onVoiceRegionChange={handleVoiceRegionChange}

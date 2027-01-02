@@ -8,6 +8,7 @@ import {
   GEMINI_REQUEST_TIMEOUT_MS,
 } from '@/utils/gemini';
 import { resolveModel } from '@/constants/models';
+import { chooseKey } from '@/utils/serverKey';
 import { z } from 'zod';
 import { ANALYSIS_SCHEMA, buildAnalysisPrompt } from '../generate-script/prompts';
 
@@ -19,6 +20,8 @@ const MAX_TARGETS = 8;
 const RequestSchema = z.object({
   language: z.enum(['Vietnamese', 'English']).default('Vietnamese'),
   apiKey: z.string().optional().default(''),
+  // Lets the key kept on the server be used.
+  password: z.string().optional().default(''),
   model: z.string().optional().default(''),
   // The whole script, sent with every batch as context.
   lines: z.array(z.object({
@@ -54,7 +57,7 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    const { language, apiKey, model: modelName, lines } = parsed.data;
+    const { language, model: modelName, lines } = parsed.data;
     const known = new Set(lines.map(l => l.index));
     const targets = [...new Set(parsed.data.targets)].filter(t => known.has(t));
 
@@ -62,7 +65,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid request', details: 'targets do not match any line' }, { status: 400 });
     }
 
-    const finalApiKey = process.env.GEMINI_API_KEY || apiKey;
+    const { key: finalApiKey, refused } = chooseKey(parsed.data);
+    if (refused) return NextResponse.json(refused, { status: 401 });
     if (!finalApiKey || finalApiKey === 'YOUR_GEMINI_API_KEY') {
       return NextResponse.json({
         error: 'Gemini API Key is currently missing.',
