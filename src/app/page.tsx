@@ -381,7 +381,9 @@ export default function Home() {
       const south = language === 'Vietnamese' && vietnameseAccent === 'south';
       const activeUrls = south ? { ...audioUrls, ...audioUrlsSouth } : { ...audioUrlsSouth, ...audioUrls };
       const count = Object.keys(activeUrls).length;
-      if (count === totalSentences && totalSentences > 0) {
+      // Also with some voices missing: Chrome takes the playing notice away for a sound of 5 s or less, and without it
+      // the phone refuses the next sound while another app is in front. One long file is one sound.
+      if (totalSentences > 0) {
         // Not again for the same file, e.g. one made ahead for listening on, or after each analysis update.
         const key = mergeKey(generatedSets[0].id, south, count, lineGap);
         if (mergedKeyRef.current !== key) mergeAudio(activeUrls, key, lineGap);
@@ -508,6 +510,7 @@ export default function Home() {
     if (index < 0 || index >= totalSentences) return;
     clearPendingStart();
     resumeAfterRef.current = null;
+    autoplayIdRef.current = null;
 
     const url = getUrlForIndex(index);
     if (!url) {
@@ -543,6 +546,7 @@ export default function Home() {
       const activeAudio = playerKey === 'A' ? audioRefA.current : audioRefB.current;
       if (activeAudio) {
         afterSilence(gap, () => {
+          if (isMergedMode) { handlersRef.current.playSentence(currentSentenceIndexRef.current); return; }
           activeAudio.currentTime = 0;
           startAudio(activeAudio);
         });
@@ -572,6 +576,8 @@ export default function Home() {
     }
 
     afterSilence(wrapped ? ROLEPLAY_GAP : gap, () => {
+      // The one file was made while this line played: on with it.
+      if (isMergedMode) { handlersRef.current.playSentence(nextStep.index); return; }
       const nextPlayerKey = playerKey === 'A' ? 'B' : 'A';
       activePlayerRef.current = nextPlayerKey;
       const nextAudio = nextPlayerKey === 'A' ? audioRefA.current : audioRefB.current;
@@ -588,7 +594,7 @@ export default function Home() {
       const nextNextStep = getNextStep(nextStep.index, total, generatedSetsRef.current, repeatModeRef.current);
       preloadNextTrack(nextNextStep, playerKey);
     });
-  }, [getNextStep, startAudio, preloadNextTrack, dispatch, afterSilence]);
+  }, [getNextStep, startAudio, preloadNextTrack, dispatch, afterSilence, isMergedMode]);
 
   // --- Navigation ---
   const handleNext = React.useCallback(() => {
@@ -1367,7 +1373,8 @@ export default function Home() {
         isGeneratingRef.current = false;
         const after = resumeAfterRef.current;
         if (!startedEarlyRef.current) {
-          if (getUrlForIndex(0)) playSentence(0);
+          // Started further down, once the one file is there.
+          if (getUrlForIndex(0)) { autoplayIdRef.current = generatedSets[0].id; autoplayFromRef.current = 0; }
         } else if (after !== null) {
           // The rest could not be made: the roleplay ends here, and listening goes on as after any last line.
           const move = stepLine(after, generatedSets[0].script.length, i => !!getUrlForIndex(i), repeatModeRef.current, 1);
@@ -1461,7 +1468,7 @@ export default function Home() {
       currentSentenceIndexRef.current = line;
       dispatch({ type: 'PLAY_SENTENCE', payload: { index: line } });
     } else {
-      // Not ready: it starts line by line as soon as its voices are in place (next effect below).
+      // Not ready: it starts as soon as its file is made (next effect below).
       autoplayIdRef.current = session.id;
       autoplayFromRef.current = from;
     }
@@ -1484,6 +1491,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!autoplayIdRef.current || autoplayIdRef.current !== sessionId) return;
+    // Its file is being made. If that fails the name is gone, and it starts line by line.
+    if (mergedKeyRef.current && !isMergedMode) return;
     // From the line it opened at, else the next one with a voice (wrapping round to the first).
     for (let k = 0; k < totalSentences; k++) {
       const i = (autoplayFromRef.current + k) % totalSentences;
@@ -1493,7 +1502,7 @@ export default function Home() {
         return;
       }
     }
-  }, [sessionId, totalSentences, getUrlForIndex, playSentence]);
+  }, [sessionId, totalSentences, getUrlForIndex, playSentence, isMergedMode, isMerging]);
 
   /**
    * Opens the previous or next roleplay and plays it from its last highlighted line (the top when it was heard to
@@ -1528,8 +1537,6 @@ export default function Home() {
     if (!target) return;
     const voices = sessionAudio(target);
     const indices = Object.keys(voices).map(Number).sort((a, b) => a - b);
-    // One with some voices missing is not merged on opening either; it plays line by line.
-    if (indices.length !== lineCount(target)) return;
     const key = sessionMergeKey(target, lineGap);
     if (preparedRef.current?.key === key || preparingRef.current === key) return;
     preparingRef.current = key;
