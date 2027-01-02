@@ -568,6 +568,14 @@ export default function Home() {
     }
 
     const currIdx = currentSentenceIndexRef.current;
+    // The one file was made while this line played: on with it from the end of this line, with no stop in between.
+    const line = isMergedMode ? audioTimeline.find(s => s.index === currIdx) : undefined;
+    if (line && mergedAudioRef.current) {
+      activePlayerRef.current = 'Merged';
+      mergedAudioRef.current.currentTime = line.end;
+      startAudio(mergedAudioRef.current);
+      return;
+    }
     const total = generatedSetsRef.current.reduce((acc, set) => acc + set.script.length, 0);
     const nextStep = getNextStep(currIdx, total, generatedSetsRef.current, repeatModeRef.current);
     // After the last line: a longer silence, then the next roleplay, or this one again.
@@ -589,7 +597,6 @@ export default function Home() {
     }
 
     afterSilence(wrapped ? ROLEPLAY_GAP : gap, () => {
-      // The one file was made while this line played: on with it.
       if (isMergedMode) { handlersRef.current.playSentence(nextStep.index); return; }
       const nextPlayerKey = playerKey === 'A' ? 'B' : 'A';
       activePlayerRef.current = nextPlayerKey;
@@ -607,7 +614,7 @@ export default function Home() {
       const nextNextStep = getNextStep(nextStep.index, total, generatedSetsRef.current, repeatModeRef.current);
       preloadNextTrack(nextNextStep, playerKey);
     });
-  }, [getNextStep, startAudio, preloadNextTrack, dispatch, afterSilence, isMergedMode]);
+  }, [getNextStep, startAudio, preloadNextTrack, dispatch, afterSilence, isMergedMode, audioTimeline]);
 
   // --- Navigation ---
   const handleNext = React.useCallback(() => {
@@ -861,7 +868,8 @@ export default function Home() {
       // The end of the lines made so far, not of the roleplay: the silence after them again, until the file with the
       // rest takes over at this place. Never stopped: the phone refuses a later start while another app is in front.
       const last = audioTimeline[audioTimeline.length - 1];
-      if (last && (audioLoadingRef.current || isMerging) && repeatModeRef.current !== 'sentence') {
+      const more = isMerging && voicedLines.some(l => l.index > (last?.index ?? 0));
+      if (last && (audioLoadingRef.current || more) && repeatModeRef.current !== 'sentence') {
         mAudio.currentTime = last.end;
         mAudio.play().catch(console.error);
         return;
@@ -894,7 +902,7 @@ export default function Home() {
       mAudio.removeEventListener('timeupdate', handleTimeUpdate);
       mAudio.removeEventListener('ended', handleEnded);
     };
-  }, [audioTimeline, isMergedMode, isMerging]);
+  }, [audioTimeline, isMergedMode, isMerging, voicedLines]);
 
   useEffect(() => {
     if (mergedAudioRef.current) mergedAudioRef.current.playbackRate = playbackSpeed;
