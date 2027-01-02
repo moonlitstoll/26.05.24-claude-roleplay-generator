@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AREAS, CLOSE_SPEECH, ELDER_SPEECH, KINDS, LOCAL, PURPOSES } from '../materials';
-import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt, topicScenePrompt, drawTurn, tiesInTopic, vietnameseCall } from '../scene';
+import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt, topicScenePrompt, drawTurn, gendersInTopic, tiesInTopic, vietnameseCall } from '../scene';
 import { SCENE_DIALOGUE_SCHEMA, getBaseInstruction } from '../prompts';
 import { RECENT_SITUATIONS, recentSituations } from '../../../../utils/recentSituations';
 
@@ -353,6 +353,25 @@ describe('a topic that says who the two people are', () => {
     expect(tiesInTopic('조부모님과 손주의 저녁')).toEqual(['grandparent']);
     expect(tiesInTopic('친구 부모님과 저녁 식사')).toEqual(['friendParent']);
     expect(tiesInTopic('친구 어머니와 통화')).toEqual(['friendParent']);
+  });
+  it('the man or woman the topic names is the one drawn', () => {
+    const pairs = (topic: string) => new Set(Array.from({ length: 200 }, (_, i) => {
+      const { a, b } = drawDirection('Vietnamese', seeded(i), tiesInTopic(topic), gendersInTopic(topic));
+      return [a, b].sort((x, y) => x.age - y.age).map(p => p.gender[0]).join('');
+    }));
+    const sorted = (topic: string) => [...pairs(topic)].sort();
+    expect(sorted('시험 할머니께 스마트폰 사용법 알려 드리기')).toEqual(['ff', 'mf']);
+    expect(sorted('외할아버지와 손녀의 낚시')).toEqual(['fm']);
+    expect(sorted('엄마와 아들이 저녁 메뉴 정하기')).toEqual(['mf']);
+    expect(sorted('아빠와 딸기 사러 가기')).toEqual(['fm', 'mm']);
+    expect(sorted('시어머니와 며느리의 명절 준비')).toEqual(['ff']);
+    expect(sorted('장모님과 통화')).toEqual(['mf']);
+    expect(sorted('시아버지와 통화')).toEqual(['fm']);
+    expect(sorted('친구 어머니와 통화')).toEqual(['ff', 'mf']);
+    expect(sorted('자매끼리 옷 고르기')).toEqual(['ff']);
+    expect(sorted('남매가 청소 나누기')).toEqual(['fm', 'mf']);
+    expect(sorted('조부모님과 손주의 저녁')).toHaveLength(4);
+    expect(sorted('엄마와 아빠 생일 선물 고르기')).toHaveLength(4);
   });
   it('the request tells the model to keep the people of the topic', () => {
     const text = topicScenePrompt('친한 친구 둘이 주말 계획 세우기', drawDirection('Vietnamese', seeded(3)), drawTurn(seeded(4)), [], 'Vietnamese');

@@ -167,15 +167,40 @@ export function tiesInTopic(topic: string): Tie[] | undefined {
   return named && found.length === 1 && found[0].length > 0 ? found[0] : undefined;
 }
 
-/** Two people for the next scene and, four times in five, loose hints. `ties`: only these, when the topic names them. */
-export function drawDirection(language = 'Vietnamese', random: Random = Math.random, ties?: Tie[]): Direction {
+/** The younger and the older person as man or woman, where a topic that names their tie also says which ("할머니께"). */
+type NamedGenders = [Gender | undefined, Gender | undefined];
+export function gendersInTopic(topic: string, random: Random = Math.random): NamedGenders {
+  const tie = tiesInTopic(topic)?.[0];
+  const pick = (female: string, male: string): Gender | undefined => {
+    const [f, m] = [female, male].map(words => new RegExp(family(words)).test(topic));
+    return f === m ? undefined : f ? 'female' : 'male';
+  };
+  switch (tie) {
+    case 'grandparent': return [pick('손녀', '손자'), pick('외?할머니', '외?할아버지')];
+    case 'parent': return [pick('딸(?!기)', '아들'), pick('엄마|어머니', '아빠|아버지')];
+    case 'friendParent': return [undefined, pick('친구(?:의|네)? ?(?:엄마|어머니)', '친구(?:의|네)? ?(?:아빠|아버지)')];
+    // A wife's parents have a son-in-law, a husband's a daughter-in-law.
+    case 'parentInLaw': return [pick('며느리|시어머니|시아버지|시부모', '사위|장모|장인'), pick('시어머니|장모', '시아버지|장인')];
+    case 'sibling': {
+      if (topic.includes('남매')) return random() < 0.5 ? ['female', 'male'] : ['male', 'female'];
+      const both = pick('자매', '형제');
+      return [both, both];
+    }
+    default: return [undefined, undefined];
+  }
+}
+
+/** Two people for the next scene and, four times in five, loose hints. `ties`, `genders`: only these, when the topic names them. */
+export function drawDirection(language = 'Vietnamese', random: Random = Math.random, ties?: Tie[], genders?: NamedGenders): Direction {
   const tie = oneOf(ties ?? TIE_DRAW, random);
   const { call, age, gap, ageB: ownAgeB, parts } = TIES[tie];
   const ageA = between(age, random);
   const ageB = gap ? ageA + between(gap, random) : between(ownAgeB ?? age, random);
   // anh/em between lovers: a man and a woman, the man not younger.
   const gender = (): Gender => (random() < 0.5 ? 'male' : 'female');
-  const [genderA, genderB]: Gender[] = call === 'lovers' ? ['female', 'male'] : [gender(), gender()];
+  const [drawnA, drawnB]: Gender[] = call === 'lovers' ? ['female', 'male'] : [gender(), gender()];
+  const genderA = genders?.[0] ?? drawnA;
+  const genderB = genders?.[1] ?? drawnB;
   const [partA, partB] = (typeof parts === 'function' ? parts(genderA, genderB) : parts) ?? [];
   let a: Person = { age: ageA, gender: genderA, part: partA };
   let b: Person = { age: ageB, gender: genderB, part: partB };

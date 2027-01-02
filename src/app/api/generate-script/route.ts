@@ -12,7 +12,7 @@ import { resolveModel } from '@/constants/models';
 import { geminiKey } from '@/utils/geminiKey';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
-import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, drawTurn, scenePrompt, tiesInTopic, topicScenePrompt } from './scene';
+import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, gendersInTopic, isMixed, drawTurn, scenePrompt, tiesInTopic, topicScenePrompt } from './scene';
 import { alteredSentences } from './verbatim';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
 
     const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene && !topicScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (topicScene ? topicScenePrompt(input.trim(), drawDirection(language, Math.random, tiesInTopic(input)), drawTurn(), recentSituations, language, region)
+      + (topicScene ? topicScenePrompt(input.trim(), drawDirection(language, Math.random, tiesInTopic(input), gendersInTopic(input)), drawTurn(), recentSituations, language, region)
         : !makesScene ? ''
         : scene ? expressionScenePrompt(recentSituations, language, region)
         : scenePrompt(drawDirection(language), recentSituations, language, region));
