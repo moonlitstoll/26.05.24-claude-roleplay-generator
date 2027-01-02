@@ -33,16 +33,32 @@ const getDB = async (): Promise<IDBPDatabase> => {
     return dbInstance;
 };
 
+/**
+ * Runs `work` on the kept connection. A phone can close it behind the page (memory, storage cleanup), and every
+ * call on it then fails until the app restarts: so after a failure it is dropped, and the work is done once more
+ * on a new one.
+ */
+const withDB = async <T>(work: (db: IDBPDatabase) => Promise<T>): Promise<T> => {
+    const kept = dbInstance;
+    const db = await getDB();
+    try {
+        return await work(db);
+    } catch (e) {
+        if (dbInstance === db) dbInstance = null;
+        db.close();
+        if (db !== kept) throw e; // it was new already
+        return withDB(work);
+    }
+};
+
 // Throws on failure so the caller can tell the user the script was not saved.
 export const saveSession = async (session: SavedSession) => {
-    const db = await getDB();
-    await db.put(STORE_NAME, session);
+    await withDB(db => db.put(STORE_NAME, session));
 };
 
 export const getSessions = async (): Promise<SavedSession[]> => {
     try {
-        const db = await getDB();
-        return db.getAll(STORE_NAME);
+        return await withDB(db => db.getAll(STORE_NAME));
     } catch (e) {
         console.error('[Storage] Failed to get sessions:', e);
         return [];
@@ -51,8 +67,7 @@ export const getSessions = async (): Promise<SavedSession[]> => {
 
 export const deleteSession = async (id: string) => {
     try {
-        const db = await getDB();
-        await db.delete(STORE_NAME, id);
+        await withDB(db => db.delete(STORE_NAME, id));
     } catch (e) {
         console.error('[Storage] Failed to delete session:', e);
     }
@@ -60,8 +75,7 @@ export const deleteSession = async (id: string) => {
 
 export const clearSessions = async () => {
     try {
-        const db = await getDB();
-        await db.clear(STORE_NAME);
+        await withDB(db => db.clear(STORE_NAME));
     } catch (e) {
         console.error('[Storage] Failed to clear sessions:', e);
     }
