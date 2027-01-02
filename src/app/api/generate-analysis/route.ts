@@ -12,7 +12,7 @@ import { geminiKey } from '@/utils/geminiKey';
 import { z } from 'zod';
 import { ANALYSIS_SCHEMA, buildAnalysisPrompt } from '../generate-script/prompts';
 
-export const maxDuration = 60;
+export const maxDuration = 150;
 
 const MAX_LINES = 120;
 const MAX_TARGETS = 8;

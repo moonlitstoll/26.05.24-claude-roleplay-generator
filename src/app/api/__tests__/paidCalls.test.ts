@@ -1,9 +1,12 @@
 // How many requests reach Google for one tap: the page's helper and the route together, on a fake clock.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import { POST as script } from '../generate-script/route';
-import { POST as analysis } from '../generate-analysis/route';
-import { postJsonWithRetry, userMessage } from '../../../utils/apiRetry';
+import { POST as script, maxDuration as scriptLimit } from '../generate-script/route';
+import { POST as analysis, maxDuration as analysisLimit } from '../generate-analysis/route';
+import { maxDuration as audioLimit } from '../generate-audio/route';
+import { GIVE_UP_SECONDS, postJsonWithRetry, userMessage } from '../../../utils/apiRetry';
+import { ANSWER_BY_MS } from '../../../utils/gemini';
+import vercel from '../../../../vercel.json';
 
 const ROUTES: Record<string, (req: NextRequest) => Promise<Response>> = { '/api/generate-script': script, '/api/generate-analysis': analysis };
 const say = (answer: unknown) => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(answer) }] } }] });
@@ -14,7 +17,7 @@ const mixed = script1('"안녕" nghĩa là gì?');
 
 let google: number;
 let server: number;
-let answer: (n: number) => Response;
+let answer: (n: number, signal?: AbortSignal | null) => Response | Promise<Response>;
 let lost: boolean;
 beforeEach(() => {
   google = server = 0;
@@ -31,7 +34,7 @@ beforeEach(() => {
       return res;
     }
     if (!String(url).startsWith('https://generativelanguage.googleapis.com')) throw new Error('outside address: ' + url);
-    return answer(++google);
+    return answer(++google, init.signal);
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
@@ -82,6 +85,28 @@ describe('a script', () => {
     answer = n => (n % 2 ? say(mixed) : refuse(503));
     await makeScript();
     expect([server, google]).toEqual([1, 2]);
+  });
+});
+
+describe('a slow Google', () => {
+  const after = (seconds: number, res: () => Response, signal?: AbortSignal | null) => new Promise<Response>((ok, no) => {
+    const t = setTimeout(() => ok(res()), seconds * 1000);
+    signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('The operation was aborted', 'AbortError')); });
+  });
+  it('a script after 100 seconds still reaches the page', async () => {
+    answer = (_n, signal) => after(100, () => say(good), signal);
+    expect((await makeScript()).data).toBeTruthy();
+    expect([server, google]).toEqual([1, 1]);
+  });
+  it('a second script for a missing expression does not come in time: the first one is shown', async () => {
+    answer = (n, signal) => after(n === 1 ? 80 : 500, () => say(good), signal);
+    expect((await makeScript({ expressions: ['bó tay'] })).data).toBeTruthy();
+    expect([server, google]).toEqual([1, 2]);
+  });
+  it('the page waits longer than the server lives, and every place names the same limit', () => {
+    expect([scriptLimit, analysisLimit, audioLimit, vercel.functions['src/app/api/**/*'].maxDuration]).toEqual(Array(4).fill(150));
+    expect(ANSWER_BY_MS).toBeLessThan(scriptLimit * 1000);
+    expect(GIVE_UP_SECONDS).toBeGreaterThan(scriptLimit);
   });
 });
 

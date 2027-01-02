@@ -37,7 +37,7 @@ async function readLines(count: number) {
 }
 
 describe('the free voices do not answer', () => {
-  it('eight lines give up together, well inside the 60 seconds of the server', async () => {
+  it('eight lines give up together, long before the server is cut off', async () => {
     edge = async function* () { asked++; yield* silent(); };
     const { ok, seconds } = await readLines(8);
     expect(ok).toEqual(Array(8).fill(false));

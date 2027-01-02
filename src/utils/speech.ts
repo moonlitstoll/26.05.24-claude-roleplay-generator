@@ -44,11 +44,11 @@ export const FREE_VOICES: Record<SpeechLanguage, Record<Gender, [string, string]
   },
 };
 const FREE_ATTEMPTS = 5;
-// No new attempt after this long: the server function itself only lives 60s.
+// No new attempt after this long: the user is waiting, and the other lines with them.
 const FREE_BUDGET_MS = 20000;
 /**
  * The service can also go silent: no refusal, no answer. Waiting for it line by line took 74s for eight lines, past
- * those 60s, and the lines already read were lost with it (2027-01-02). So when a line gets no answer and no other
+ * the 60s the server then had, and the lines already read were lost with it (2027-01-02). So when a line gets no answer and no other
  * line got one meanwhile, every line goes straight to the spare voice for this long.
  */
 const FREE_SILENT_MS = 30000;

@@ -6,7 +6,7 @@ import { geminiKey } from '@/utils/geminiKey';
 import { VOICE_ENGINES } from '@/constants/voices';
 import { DEFAULT_VOICE, pickVoices, speakFree, speakGemini, speakSpare, speechText } from '@/utils/speech';
 
-export const maxDuration = 60;
+export const maxDuration = 150;
 
 // The browser sends a long script in several requests of this size, so the answer stays under the host's 4.5 MB limit.
 const MAX_SEGMENTS = 10;

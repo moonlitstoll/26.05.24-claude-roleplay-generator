@@ -1083,6 +1083,7 @@ export default function Home() {
             onRetry: (info: RetryInfo) => {
               if (onScreen()) setAnalysisNote(`풀이 다시 요청 중 (${FAIL_REASON_LABEL[info.reason]})…`);
             },
+            onSlow: () => { if (onScreen()) setAnalysisNote('풀이를 아직 만드는 중이에요…'); },
           }
         );
         if (isStale()) return [];
@@ -1234,6 +1235,7 @@ export default function Home() {
         },
         {
           onRetry: (info: RetryInfo) => setProgress(`다시 시도 중 (${FAIL_REASON_LABEL[info.reason]})…`),
+          onSlow: () => setProgress('아직 만드는 중이에요…'),
         }
       );
       const { script, speakers, situation, expressions: usedExpressions, altered } = data;

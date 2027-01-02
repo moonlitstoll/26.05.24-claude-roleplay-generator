@@ -6,6 +6,7 @@ import {
   classifyGeminiError,
   modelTuning,
   BadModelOutputError,
+  ANSWER_BY_MS,
   GEMINI_REQUEST_TIMEOUT_MS,
 } from '@/utils/gemini';
 import { resolveModel } from '@/constants/models';
@@ -18,10 +19,10 @@ import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
 import { ExpressionPlan, ExpressionReport, checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from './expressions';
 
-export const maxDuration = 60;
+// 300 at most on this plan. The page waits a little longer than this (GIVE_UP_SECONDS in utils/apiRetry).
+export const maxDuration = 150;
 
-// A second try for left-out expressions has to end inside the 60s above, or the first script would be lost too.
-const ANSWER_BY_MS = 55000;
+// A second try for left-out expressions has to end by ANSWER_BY_MS too, or the first script would be lost with it.
 const SECOND_TRY_MIN_MS = 15000;
 
 const RequestSchema = z.object({

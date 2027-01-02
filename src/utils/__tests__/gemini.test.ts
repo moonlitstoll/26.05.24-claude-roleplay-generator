@@ -1,7 +1,7 @@
 // The model is made up: nothing is sent out, nothing is paid. Time runs on a fake clock.
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { classifyGeminiError, generateContentWithRetry, parseModelJson } from '../gemini';
+import { GEMINI_REQUEST_TIMEOUT_MS, classifyGeminiError, generateContentWithRetry, parseModelJson } from '../gemini';
 
 let sent: number;
 let answer: (n: number, signal?: AbortSignal | null) => Promise<Response>;
@@ -13,7 +13,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-const model = () => new GoogleGenerativeAI('made-up').getGenerativeModel({ model: 'm' }, { timeout: 45000 });
+const model = () => new GoogleGenerativeAI('made-up').getGenerativeModel({ model: 'm' }, { timeout: GEMINI_REQUEST_TIMEOUT_MS });
 const says = (text: string) => Response.json({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] });
 const later = (ms: number, signal?: AbortSignal | null) => new Promise<void>((ok, no) => {
   const t = setTimeout(ok, ms);
@@ -47,15 +47,29 @@ describe('refused for what it says', () => {
   });
 });
 
-describe('the 60 seconds of the server', () => {
-  it('a slow broken answer, then a slower one: given up in time', async () => {
-    answer = async (n, signal) => { await later(n === 1 ? 21000 : 40000, signal); return says(n === 1 ? '{' : '{"a":1}'); };
+describe('the 150 seconds of the server', () => {
+  const answers = (...seconds: number[]) => {
+    answer = async (n, signal) => { await later(seconds[n - 1] * 1000, signal); return says(n < seconds.length ? '{' : '{"a":1}'); };
+  };
+  it('one slow answer is waited for: cut off earlier, it was paid for nothing', async () => {
+    answers(110);
+    expect((await run()).error).toBeUndefined();
+  });
+  it('a slow broken answer, then a slow good one', async () => {
+    answers(60, 60);
+    expect((await run()).error).toBeUndefined();
+    expect(sent).toBe(2);
+  });
+  it('a slow broken answer, then one that does not come: given up in time', async () => {
+    answers(70, 500);
     const { error, seconds } = await run();
     expect(error).toBeDefined();
-    expect(seconds).toBeLessThan(58);
+    expect(sent).toBe(2);
+    expect(seconds).toBeLessThan(145);
   });
-  it('the first answer may take as long as before', async () => {
-    answer = async (_n, signal) => { await later(44000, signal); return says('{"a":1}'); };
-    expect((await run()).error).toBeUndefined();
+  it('too little time left for another answer: not asked for', async () => {
+    answers(100, 1);
+    expect((await run()).error).toBeDefined();
+    expect(sent).toBe(1);
   });
 });

@@ -90,17 +90,21 @@ const RETRY_WAITS_MS: Record<'rate_limit' | 'default', number[]> = {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-// The server answers or is cut off within 60s; past this the connection itself is dead.
+// The server answers or is cut off within 150s (`maxDuration` of the routes); past this the connection itself is dead.
 // Counted second by second, not with one long timer: a phone stops the page while another app is open, and on waking
 // up the overdue timer ran before the answer that had come meanwhile was read, and threw it away. A stopped page
 // counts as one second at most.
-const GIVE_UP_SECONDS = 70;
+export const GIVE_UP_SECONDS = 160;
+// Past this the user is told that it is still being made.
+const SLOW_SECONDS = 30;
 
-async function postJsonOnce<T>(url: string, body: unknown): Promise<T> {
+async function postJsonOnce<T>(url: string, body: unknown, onSlow?: () => void): Promise<T> {
   const giveUp = new AbortController();
   let seconds = 0;
   const timer = setInterval(() => {
-    if (++seconds >= GIVE_UP_SECONDS) giveUp.abort();
+    seconds++;
+    if (seconds === SLOW_SECONDS) onSlow?.();
+    if (seconds >= GIVE_UP_SECONDS) giveUp.abort();
   }, 1000);
   try {
     return await postJson<T>(url, body, giveUp.signal);
@@ -160,15 +164,17 @@ export async function postJsonWithRetry<T>(
     /** The request costs nothing (free voices), so any passing failure is tried again. */
     free?: boolean;
     onRetry?: (info: RetryInfo) => void;
+    /** The answer is taking long (once per request sent). */
+    onSlow?: () => void;
     /** Checked before each retry; return true to give up quietly (e.g. the user started a new generation). */
     isCancelled?: () => boolean;
   } = {}
 ): Promise<T> {
-  const { retries = 2, free = false, onRetry, isCancelled } = options;
+  const { retries = 2, free = false, onRetry, onSlow, isCancelled } = options;
 
   for (let attempt = 0; ; attempt++) {
     try {
-      return await postJsonOnce<T>(url, body);
+      return await postJsonOnce<T>(url, body, onSlow);
     } catch (e) {
       const err = e instanceof ApiError ? e : new ApiError(String(e), 'other', false);
       const again = free ? err.retryable : NOT_CHARGED.includes(err.reason);

@@ -45,6 +45,26 @@ describe('an answer that never comes', () => {
   });
 });
 
+describe('an answer that takes long', () => {
+  const answerAfter = (ms: number) => { reply = () => new Promise(ok => setTimeout(() => ok(Response.json({})), ms)); };
+  it('is said once after half a minute, and still taken after two', async () => {
+    const onSlow = vi.fn();
+    answerAfter(140000);
+    const result = postJsonWithRetry('/x', {}, { onSlow });
+    await vi.advanceTimersByTimeAsync(29000);
+    expect(onSlow).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(onSlow).toHaveBeenCalledTimes(1);
+    expect(await result).toEqual({});
+  });
+  it('a usual answer: nothing is said', async () => {
+    const onSlow = vi.fn();
+    answerAfter(12000);
+    await send({ onSlow });
+    expect(onSlow).not.toHaveBeenCalled();
+  });
+});
+
 describe('a phone that stops the page while another app is open', () => {
   // On waking up, a timer that is overdue fires once, however long the page stood still; then the waiting answer is read.
   let clock: number;
@@ -89,7 +109,7 @@ describe('a phone that stops the page while another app is open', () => {
     const answer = postJsonWithRetry('/x', {}).catch(e => e);
     pass(600000);
     for (let s = 0; s < 300; s++) pass(1000);
-    expect((await answer).reason).toBe('timeout');
+    expect((await answer as ApiError).reason).toBe('timeout');
   });
 });
 
