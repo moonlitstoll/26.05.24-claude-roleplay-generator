@@ -12,7 +12,8 @@ import { resolveModel } from '@/constants/models';
 import { geminiKey } from '@/utils/geminiKey';
 import { z } from 'zod';
 import { DIALOGUE_SCHEMA, SCENE_DIALOGUE_SCHEMA, getBaseInstruction, buildDialoguePrompt } from './prompts';
-import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, drawTurn, scenePrompt, topicScenePrompt } from './scene';
+import { SCENE_INPUT, cleanSituation, drawDirection, expressionScenePrompt, isMixed, drawTurn, scenePrompt, tiesInTopic, topicScenePrompt } from './scene';
+import { alteredSentences } from './verbatim';
 import { RECENT_SITUATIONS } from '@/utils/recentSituations';
 import { EXPRESSION_MAX, expressionProblem } from '@/utils/expressions';
 import { ExpressionPlan, ExpressionReport, checkExpressions, drawScene, expressionPrompt, missedOf, withExpressionPlan, withExpressionReport } from './expressions';
@@ -102,7 +103,8 @@ export async function POST(req: NextRequest) {
       generationConfig: {
         responseMimeType: "application/json",
         responseSchema: scene ? withExpressionPlan(reportSchema, monologue) : reportSchema,
-        ...modelTuning(selectedModel, 1.2),
+        // Sentence analysis copies and translates; only a made-up conversation wants variety.
+        ...modelTuning(selectedModel, mode === 'analysis' ? 0.3 : 1.2),
       },
     }, { timeout });
 
@@ -114,7 +116,7 @@ export async function POST(req: NextRequest) {
 
     const baseInstruction = getBaseInstruction(mode, count, language, promptInput, !makesScene && !topicScene);
     const prompt = buildDialoguePrompt(promptInput, language, baseInstruction)
-      + (topicScene ? topicScenePrompt(input.trim(), drawDirection(language), drawTurn(), recentSituations, language, region)
+      + (topicScene ? topicScenePrompt(input.trim(), drawDirection(language, Math.random, tiesInTopic(input)), drawTurn(), recentSituations, language, region)
         : !makesScene ? ''
         : scene ? expressionScenePrompt(recentSituations, language, region)
         : scenePrompt(drawDirection(language), recentSituations, language, region));
@@ -159,10 +161,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const altered = mode === 'analysis' ? alteredSentences(input, data.script) : [];
     return NextResponse.json({
       ...data,
       situation: makesScene || topicScene ? cleanSituation(data.situation) : undefined,
       expressions: expressions.length > 0 ? data.expressions : undefined,
+      altered: altered.length > 0 ? altered : undefined,
     });
   } catch (error: unknown) {
     const failure = classifyGeminiError(error);

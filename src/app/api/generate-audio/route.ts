@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { resolveVoiceModel } from '@/constants/models';
+import { GeminiFailReason, classifyGeminiError } from '@/utils/gemini';
 import { geminiKey } from '@/utils/geminiKey';
 import { VOICE_ENGINES } from '@/constants/voices';
 import { DEFAULT_VOICE, pickVoices, speakFree, speakGemini, speakSpare, speechText } from '@/utils/speech';
@@ -51,19 +52,22 @@ export async function POST(req: NextRequest) {
       const voice = voices[speaker] ?? DEFAULT_VOICE;
       // The paid service is only ever used when it was chosen. Each next one is tried only if the one before failed.
       const readers = [
-        ...(engine === 'gemini' && apiKey ? [{ spare: false, read: () => speakGemini(line, language, voice, apiKey, voiceModel, region) }] : []),
-        { spare: false, read: () => speakFree(line, language, voice) },
-        { spare: true, read: () => speakSpare(line, language) },
+        ...(engine === 'gemini' && apiKey ? [{ paid: true, spare: false, read: () => speakGemini(line, language, voice, apiKey, voiceModel, region) }] : []),
+        { paid: false, spare: false, read: () => speakFree(line, language, voice) },
+        { paid: false, spare: true, read: () => speakSpare(line, language) },
       ];
-      for (const { spare, read } of readers) {
+      // Why the paid voice, though chosen, did not read this line: the page says so. Unset when it did.
+      let instead: GeminiFailReason | undefined = engine === 'gemini' && !apiKey ? 'bad_key' : undefined;
+      for (const { paid, spare, read } of readers) {
         try {
           const audio = await read();
-          return { idx, audioContent: audio.data, mime: audio.mime, spare, regional: 'regional' in audio ? audio.regional : false };
+          return { idx, audioContent: audio.data, mime: audio.mime, spare, regional: 'regional' in audio ? audio.regional : false, instead };
         } catch (error) {
+          if (paid) instead = classifyGeminiError(error).reason;
           console.error(`[Audio] line ${idx} (${engine}):`, error instanceof Error ? error.message : error);
         }
       }
-      return { idx, audioContent: '', mime: '', spare: true, regional: false };
+      return { idx, audioContent: '', mime: '', spare: true, regional: false, instead };
     };
 
     const queue = [...segments];

@@ -90,3 +90,26 @@ it('word notes that cannot be read: twice at most', async () => {
   await tap('/api/generate-analysis', { lines: [{ index: 0, speaker: 'A', text: 'chào' }], targets: [0] });
   expect([server, google]).toEqual([1, 2]);
 });
+
+describe('what the page says when Google refuses', () => {
+  it('no credit, a key that may not do this, a model that is gone: each its own sentence, asked once', async () => {
+    for (const [status, words] of [[402, '크레딧'], [403, 'API 키'], [404, '모델']] as const) {
+      google = server = 0;
+      answer = () => refuse(status);
+      expect(userMessage((await makeScript()).error)).toContain(words);
+      expect([server, google]).toEqual([1, 1]);
+    }
+  });
+  it('no credit reported as a rate limit is not waited out', async () => {
+    answer = () => Response.json({ error: { message: 'Your prepayment credits are depleted.' } }, { status: 429 });
+    expect(userMessage((await makeScript()).error)).toContain('크레딧');
+    expect([server, google]).toEqual([1, 1]);
+  });
+});
+
+it('sentence analysis: text that came back changed is reported', async () => {
+  answer = () => say(good);
+  const ask = (input: string) => makeScript({ input, mode: 'analysis', count: 0 });
+  expect((await ask('Xin chào. Tạm biệt!')).data).toMatchObject({ altered: ['Tạm biệt'] });
+  expect((await ask('Xin chào')).data).not.toHaveProperty('altered');
+});
