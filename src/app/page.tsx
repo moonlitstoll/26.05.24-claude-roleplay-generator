@@ -476,12 +476,13 @@ export default function Home() {
     const el = mergedAudioRef.current;
     if (!el || !mergedAudioUrl || el.getAttribute('src') === mergedAudioUrl) return;
     // A new merge of the script that is playing (another gap chosen, a voice added): carry on at the same line.
-    const resume = activePlayerRef.current === 'Merged' && !el.paused;
+    // Paused too: a new file starts at 0, which would take the place to the first line.
+    const same = activePlayerRef.current === 'Merged';
+    const resume = same && !el.paused;
     el.src = mergedAudioUrl;
-    if (resume) {
-      el.currentTime = audioTimeline.find(s => s.index === currentSentenceIndexRef.current)?.start ?? 0;
-      startAudio(el);
-    }
+    // 1 ms in: the browser rounds the time down, and with no gap that is still the line before.
+    if (same) el.currentTime = (audioTimeline.find(s => s.index === currentSentenceIndexRef.current)?.start ?? 0) + 0.001;
+    if (resume) startAudio(el);
   }, [mergedAudioUrl, audioTimeline, startAudio]);
 
   const togglePlay = React.useCallback(() => {
@@ -495,6 +496,7 @@ export default function Home() {
     const audio = activeElement();
     // Continue where it stopped, in whichever player was used.
     if (audio && audio.getAttribute('src') && audio.currentTime > 0 && !audio.ended) {
+      autoplayIdRef.current = null;
       startAudio(audio);
       dispatch({ type: 'SET_PLAYING', payload: true });
       return;
@@ -639,6 +641,7 @@ export default function Home() {
     if (!spot || !url || !merged || !a || !b) return;
     clearPendingStart();
     currentSentenceIndexRef.current = spot.index;
+    autoplayFromRef.current = spot.index; // a script still waiting for its file starts here
 
     let target = merged;
     if (isMergedMode) {
@@ -990,7 +993,7 @@ export default function Home() {
         }
         if (engine === 'gemini' && lang === 'Vietnamese' && made.some(s => !s.regional && !s.instead)) accentMissed = true;
         // A file joined from the old voices is out of date, though it is for as many lines as before.
-        mergedKeyRef.current = null;
+        if (made.length > 0) mergedKeyRef.current = null;
         if (preparedRef.current?.id === setId) {
           URL.revokeObjectURL(preparedRef.current.url);
           preparedRef.current = null;
