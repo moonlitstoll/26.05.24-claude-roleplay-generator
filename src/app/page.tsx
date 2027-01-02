@@ -1356,8 +1356,11 @@ export default function Home() {
         if (!startedEarlyRef.current) {
           if (getUrlForIndex(0)) playSentence(0);
         } else if (after !== null) {
-          const next = generatedSets[0].script.findIndex((_, i) => i > after && getUrlForIndex(i));
-          if (next > 0) playSentence(next);
+          // The rest could not be made: the roleplay ends here, and listening goes on as after any last line.
+          const move = stepLine(after, generatedSets[0].script.length, i => !!getUrlForIndex(i), repeatModeRef.current, 1);
+          if (move && 'roleplay' in move) afterSilence(ROLEPLAY_GAP, () => roleplayNavRef.current.go(1, true));
+          else if (move && move.line > after) playSentence(move.line);
+          else if (move) afterSilence(ROLEPLAY_GAP, () => handlersRef.current.playSentence(move.line));
         }
       }
     }
