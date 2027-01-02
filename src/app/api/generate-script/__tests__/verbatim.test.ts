@@ -18,6 +18,28 @@ describe('sentence analysis: what came back against what was typed', () => {
   it('nor are the speakers\' names', () => {
     expect(alteredSentences('Lan: Chào mẹ.\nMẹ: Con ăn cơm chưa?\nAnh Nam: Chào cô.', lines('Chào mẹ.', 'Con ăn cơm chưa?', 'Chào cô.'))).toEqual([]);
   });
+  it('several speakers on one line, with or without a full stop between them', () => {
+    expect(alteredSentences('A: Hello. B: Hi, how are you? Lan: Fine.', lines('Hello.', 'Hi, how are you?', 'Fine.'))).toEqual([]);
+    expect(alteredSentences('A: Xin chào B: Chào chị', lines('Xin chào', 'Chào chị'))).toEqual([]);
+    expect(alteredSentences('1. Hi there. 2. How are you?', lines('Hi there.', 'How are you?'))).toEqual([]);
+  });
+  it('a speaker called by up to four words, or by a number', () => {
+    expect(alteredSentences('Nhân viên lễ tân: Xin chào\nNgười 2: Chào em', lines('Xin chào', 'Chào em'))).toEqual([]);
+  });
+  it('the times of a subtitle', () => {
+    const typed = '[00:12] Hello there\n00:15 Bye\n(1:02:03) A: See you\n00:00:01,000 --> 00:00:04,000\nTake care';
+    expect(alteredSentences(typed, lines('Hello there', 'Bye', 'See you', 'Take care'))).toEqual([]);
+    expect(alteredSentences('1\n00:00:01,000 --> 00:00:04,000\nHi\n\n2\n00:00:05,000 --> 00:00:06,000\nBye', lines('Hi', 'Bye'))).toEqual([]);
+  });
+  it('the two ways to place a tone mark are the same word, another tone is not', () => {
+    expect(alteredSentences('Hoà đi học. Thuý khoẻ không?', lines('Hòa đi học.', 'Thúy khỏe không?'))).toEqual([]);
+    expect(alteredSentences('Hoà đi học', lines('Hóa đi học'))).toEqual(['Hoà đi học']);
+  });
+  it('a sentence changed behind a name or a time is still reported', () => {
+    expect(alteredSentences('A: Hello. B: Hi, how are you?', lines('Hello.', 'Hi.'))).toEqual(['Hi, how are you']);
+    expect(alteredSentences('00:15 Bye now', lines('Bye'))).toEqual(['Bye now']);
+    expect(alteredSentences('Em bao nhiêu tuổi? 25.', lines('Em bao nhiêu tuổi?'))).toEqual(['25']);
+  });
   it('a word inside another word does not count as there', () => {
     expect(alteredSentences('I can', lines('I cannot'))).toEqual(['I can']);
   });
