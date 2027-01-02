@@ -1,6 +1,6 @@
 const words = (text: string) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-// "A:", "2.", "-" in front of a line: the model leaves these out, as it should.
-const LINE_LABEL = /^\s*(?:(?:[A-Z]|\d{1,3})\s*[:.)]|[-*•–])\s*/;
+// "A:", "Anh Nam:", "2.", "-" in front of a line: the model leaves these out, as it should.
+const LINE_LABEL = /^\s*(?:\p{L}[\p{L}\p{M}]{0,11}(?: \p{L}[\p{L}\p{M}]{0,11})?\s*:\s|(?:[A-Z]|\d{1,3})\s*[:.)]|[-*•–])\s*/u;
 
 /**
  * Sentence analysis must take the typed text as it is, but the model is only told to. These are the typed sentences

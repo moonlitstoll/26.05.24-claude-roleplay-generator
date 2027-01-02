@@ -129,14 +129,18 @@ function drawHints(language: string, tie: Tie, a: Person, b: Person, random: Ran
   return hints;
 }
 
-// Words in a typed topic that say who the two are. Longer ones first: 남자친구 is no 친구, and 시어머니 no 어머니.
+// Words in a typed topic that say who the two are. Longer ones first, and each is taken out of the topic before the
+// next is looked for: 남자친구 is no 친구, and 친구 어머니 no 어머니. `[]`: known, but no tie here fits.
+const PARENT = '(?:부모님?|엄마|아빠|어머니|아버지)';
+const family = (words: string) => `(?<![가-힣])(?:${words})(?!들)`;
 const TIE_WORDS: [string, Tie[]][] = [
-  ['친구의 (?:부모님?|엄마|아빠|어머니|아버지)|친구네 (?:부모님?|엄마|아빠)', ['friendParent']],
+  [`(?:남자 ?친구|여자 ?친구|남친|여친|애인|연인)(?:의|네)? ?${PARENT}`, []],
+  [`친구(?:의|네)? ?${PARENT}`, ['friendParent']],
   ['남자 ?친구|여자 ?친구|남친|여친|애인|연인|커플', ['couple']],
-  ['시어머니|시아버지|시부모님?|장모님?|장인(?: ?어른)?|며느리|사위', ['parentInLaw']],
-  ['부부|남편|아내|와이프', ['spouse']],
-  ['엄마|아빠|어머니|아버지|부모님?', ['parent']],
-  ['할머니|할아버지', ['grandparent']],
+  [family('시어머니|시아버지|시부모님?|장모님?|장인(?: ?어른)?|며느리|사위'), ['parentInLaw']],
+  [family('부부|남편|아내|와이프'), ['spouse']],
+  [family('조부모님?|외?할머니|외?할아버지'), ['grandparent']],
+  [family(PARENT), ['parent']],
   ['사촌', ['cousin']],
   ['형제|자매|남매', ['sibling']],
   ['룸메이트|룸메', ['roommate']],
@@ -149,9 +153,19 @@ const TIE_WORDS: [string, Tie[]][] = [
 // A word for two people at once ("부부") may also simply be the subject.
 const ONE_OF_TWO = '(?:(?:들)?(?:이랑|끼리|사이|와|과|랑|하고|(?:에게|한테|께)(?! ?(?:줄|드릴))|의 대화| ?(?:둘|두 ?명|두 ?사람))|들이|(?<=부부|연인|커플|형제|자매|남매)(?:가|이|의))';
 
-/** The ties a typed topic asks for; undefined when it leaves the two people open. */
-export const tiesInTopic = (topic: string): Tie[] | undefined =>
-  TIE_WORDS.find(([words]) => new RegExp(`(?:${words})${ONE_OF_TWO}`).test(topic))?.[1];
+/** The ties a typed topic asks for; undefined when it leaves the two people open, or names more than one tie. */
+export function tiesInTopic(topic: string): Tie[] | undefined {
+  let rest = topic;
+  let named = false;
+  const found: Tie[][] = [];
+  for (const [words, ties] of TIE_WORDS) {
+    if (!new RegExp(words).test(rest)) continue;
+    found.push(ties);
+    named ||= new RegExp(`(?:${words})${ONE_OF_TWO}`).test(rest);
+    rest = rest.replace(new RegExp(words, 'g'), '|');
+  }
+  return named && found.length === 1 && found[0].length > 0 ? found[0] : undefined;
+}
 
 /** Two people for the next scene and, four times in five, loose hints. `ties`: only these, when the topic names them. */
 export function drawDirection(language = 'Vietnamese', random: Random = Math.random, ties?: Tie[]): Direction {

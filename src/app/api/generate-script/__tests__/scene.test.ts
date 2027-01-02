@@ -345,6 +345,15 @@ describe('a topic that says who the two people are', () => {
     expect(tiesInTopic('친구들이 여행 계획 짜기')).toBeDefined();
     expect(drawn('세탁소에 옷 맡기기').size).toBeGreaterThan(20);
   });
+  it('a longer word that holds a shorter one, and two different ties, fix nothing wrong', () => {
+    for (const topic of ['학부모와 담임 선생님 상담', '학부모끼리 대화', '큰아버지와 명절 대화', '남자친구 부모님께 인사드리기', '여자친구 아버지와 첫 만남',
+      '엄마들이 카페에서 수다', '엄마들끼리 수다', '남자친구랑 헤어진 친구 위로하기', '시어머니와 싸운 이야기를 친구에게 하기']) {
+      expect([topic, tiesInTopic(topic)]).toEqual([topic, undefined]);
+    }
+    expect(tiesInTopic('조부모님과 손주의 저녁')).toEqual(['grandparent']);
+    expect(tiesInTopic('친구 부모님과 저녁 식사')).toEqual(['friendParent']);
+    expect(tiesInTopic('친구 어머니와 통화')).toEqual(['friendParent']);
+  });
   it('the request tells the model to keep the people of the topic', () => {
     const text = topicScenePrompt('친한 친구 둘이 주말 계획 세우기', drawDirection('Vietnamese', seeded(3)), drawTurn(seeded(4)), [], 'Vietnamese');
     expect(text).toContain('주제에 두 사람의 사이나 나이, 성별이 적혀 있으면 그것이 먼저다');

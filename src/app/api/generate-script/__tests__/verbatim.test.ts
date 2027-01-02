@@ -15,6 +15,9 @@ describe('sentence analysis: what came back against what was typed', () => {
   it('speaker names, numbers and bullets in front of a line are not part of it', () => {
     expect(alteredSentences('A: Hi there.\n2. How are you?\n- Fine, thanks.', lines('Hi there.', 'How are you?', 'Fine, thanks.'))).toEqual([]);
   });
+  it('nor are the speakers\' names', () => {
+    expect(alteredSentences('Lan: Chào mẹ.\nMẹ: Con ăn cơm chưa?\nAnh Nam: Chào cô.', lines('Chào mẹ.', 'Con ăn cơm chưa?', 'Chào cô.'))).toEqual([]);
+  });
   it('a word inside another word does not count as there', () => {
     expect(alteredSentences('I can', lines('I cannot'))).toEqual(['I can']);
   });
