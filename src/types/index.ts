@@ -1,4 +1,6 @@
 import type { UsedExpression } from '../utils/expressions';
+import type { FailReason } from '../utils/apiRetry';
+import type { VoiceEngine } from '../constants/voices';
 
 export interface ScriptItem {
   speaker: string;
@@ -31,6 +33,12 @@ export interface GeneratedSet {
   situation?: string;
   // What was typed under [넣을 표현], and the words in the script that stand for it. Unset when nothing was.
   expressions?: UsedExpression[];
+  // The voices it was made with; a missing line is made with the same. Unset in sessions saved before 2027-01-02.
+  voiceEngine?: VoiceEngine;
+  // Lines read by the one-voice spare reader, and lines the free voice read because the paid one could not, and why.
+  spareLines?: number[];
+  insteadLines?: number[];
+  insteadReason?: FailReason;
 }
 
 // Map of segmentIndex -> Blob URL

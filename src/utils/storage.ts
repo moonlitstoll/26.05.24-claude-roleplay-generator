@@ -59,6 +59,8 @@ export const saveSession = async (session: SavedSession) => {
 
 export const getSessions = (): Promise<SavedSession[]> => withDB(db => db.getAll(STORE_NAME));
 
+export const getSession = (id: string): Promise<SavedSession | undefined> => withDB(db => db.get(STORE_NAME, id));
+
 export const deleteSession = (id: string): Promise<void> => withDB(db => db.delete(STORE_NAME, id));
 
 export const clearSessions = (): Promise<void> => withDB(db => db.clear(STORE_NAME));

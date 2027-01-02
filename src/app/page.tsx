@@ -3,10 +3,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { buildTimeline, mergeAudioToWav } from '../utils/audioMerge';
-import { saveSession, getSessions, deleteSession, clearSessions, SavedSession } from '../utils/storage';
+import { saveSession, getSession, getSessions, deleteSession, clearSessions, SavedSession } from '../utils/storage';
 import { ScriptItem, GeneratedSet, AudioMap, TimelineSegment, WordAnalysisObj } from '../types';
 import { DEFAULT_MODEL, DEFAULT_VOICE_MODEL, resolveModel, resolveVoiceModel } from '../constants/models';
-import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, RetryInfo, userMessage } from '../utils/apiRetry';
+import { postJsonWithRetry, ApiError, API_KEY_MESSAGE, FAIL_REASON_LABEL, NO_MODEL_MESSAGE, RetryInfo, canTryAgain, userMessage } from '../utils/apiRetry';
 import { readLocal, writeLocal } from '../utils/safeStorage';
 import {
   COMPOSE_LANGUAGE_KEY, COMPOSE_MODE_KEY, ComposeLanguage, ComposeMode, TURN_COUNT_KEY,
@@ -54,6 +54,8 @@ import StudyToolbar from '../components/StudyToolbar';
 import Toast, { ToastState } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import { unsavedWarning } from '../utils/unsaved';
+import { addNotes, contextLines, reopenLines } from '../utils/analysisNotes';
+import { MadeVoice, markVoices } from '../utils/voiceMarks';
 
 // Word analysis is requested in small batches sent side by side (measured 2026-11-18:
 // 3 lines per batch answers in about 7s; one big request took 20-55s).
@@ -61,6 +63,7 @@ const ANALYSIS_CONCURRENCY = 4;
 // Lines per voice request. The answer carries the audio, and the host refuses answers over 4.5 MB.
 const VOICE_BATCH = 8;
 const INPUT_MAX = 2000;
+const STILL_MAKING_VOICES = '아직 음성을 만드는 중이에요. 조금 뒤에 눌러 주세요.';
 const analysisBatchSize = (lineCount: number) => (lineCount <= 12 ? 3 : 4);
 
 // Word notes are open so that a sentence opened by tapping shows its full explanation.
@@ -73,7 +76,7 @@ const voiceLines = (script: ScriptItem[]): VoiceLine[] =>
   script.map((l, i) => ({ idx: l.segmentIndex ?? i, text: l.text, speaker: l.speaker, gender: l.gender }));
 
 interface VoiceResponse {
-  segments: { idx: number; audioContent: string; mime: string; spare: boolean }[];
+  segments: (MadeVoice & { audioContent: string; mime: string; regional?: boolean })[];
 }
 
 interface AnalysisResponse {
@@ -124,8 +127,8 @@ export default function Home() {
   const [analysisNote, setAnalysisNote] = useState('');
   // Expressions the new script still lacks after the second try; shown until closed or another script is on screen.
   const [missedExpressions, setMissedExpressions] = useState<{ setId: string; words: string[] } | null>(null);
-  // Lines that got the one-voice spare reader, and whether the voice notice was closed or is being retried.
-  const [spareLines, setSpareLines] = useState<number[]>([]);
+  // Sentence analysis: typed sentences that came back changed or not at all; shown like the missed expressions.
+  const [alteredNotice, setAlteredNotice] = useState<{ setId: string; sentences: string[] } | null>(null);
   const [voiceNoticeClosed, setVoiceNoticeClosed] = useState(false);
   const [voiceRetrying, setVoiceRetrying] = useState(false);
   const [lineGap, setLineGap] = useState<LineGap>(DEFAULT_LINE_GAP);
@@ -162,6 +165,8 @@ export default function Home() {
   const [composing, setComposing] = useState(false);
   const [history, setHistory] = useState<SavedSession[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  // The list could not be read: said so, because an empty list would look as if everything was deleted.
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [recent, setRecent] = useState<string[]>([]);
   // The list on screen and what plays next are this one order.
@@ -221,13 +226,17 @@ export default function Home() {
   const repeatModeRef = useRef(repeatMode);
   const languageRef = useRef(language);
   const isGeneratingRef = useRef(false);
+  const startedEarlyRef = useRef(false);
   // The script exactly as it was opened from the saved list: nothing to save until it changes.
   const openedSetsRef = useRef<GeneratedSet[] | null>(null);
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const mergeJobRef = useRef(0);
   const mergedUrlRef = useRef<string | null>(null);
-  // Id of the set currently on screen; late analysis answers for an older set are dropped.
+  // Id of the set currently on screen; word notes for another one go straight to its saved copy.
   const activeSetIdRef = useRef<string | null>(null);
+  // Word notes received since the app was opened, by script, and the scripts still waiting for some.
+  const notesRef = useRef<Map<string, Map<number, WordAnalysisObj[]>>>(new Map());
+  const notesComingRef = useRef<Set<string>>(new Set());
   // History saves run one after another so an older snapshot cannot overwrite a newer one.
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   // Listening on: the name of the merged file that is loaded, the next roleplay's file made ahead (and the one
@@ -305,7 +314,6 @@ export default function Home() {
     setMergedAudioUrl(null);
     setIsMergedMode(false);
     setIsMerging(false);
-    setSpareLines([]);
     setVoiceNoticeClosed(false);
   }, [dispatch, clearPendingStart]);
 
@@ -354,7 +362,7 @@ export default function Home() {
 
   useEffect(() => {
     const hasAudio = Object.keys(audioUrls).length > 0 || Object.keys(audioUrlsSouth).length > 0;
-    if (!loading && !audioLoading && generatedSets.length > 0 && hasAudio) {
+    if (!loading && !audioLoading && !voiceRetrying && generatedSets.length > 0 && hasAudio) {
       const south = language === 'Vietnamese' && vietnameseAccent === 'south';
       const activeUrls = south ? { ...audioUrls, ...audioUrlsSouth } : { ...audioUrlsSouth, ...audioUrls };
       const count = Object.keys(activeUrls).length;
@@ -364,7 +372,7 @@ export default function Home() {
         if (mergedKeyRef.current !== key) mergeAudio(activeUrls, key, lineGap);
       }
     }
-  }, [loading, audioLoading, audioUrls, audioUrlsSouth, totalSentences, language, vietnameseAccent, lineGap, generatedSets]);
+  }, [loading, audioLoading, voiceRetrying, audioUrls, audioUrlsSouth, totalSentences, language, vietnameseAccent, lineGap, generatedSets]);
 
   // --- URL Resolution Helper ---
   const getUrlForIndex = React.useCallback((index: number) => {
@@ -479,13 +487,14 @@ export default function Home() {
     else handlersRef.current.handleNext();
   }, [isPlaying, getUrlForIndex, activeElement, startAudio, dispatch, clearPendingStart]);
 
+  const makingVoices = audioLoading || voiceRetrying;
   const playSentence = React.useCallback((index: number) => {
     if (index < 0 || index >= totalSentences) return;
     clearPendingStart();
 
     const url = getUrlForIndex(index);
     if (!url) {
-      setToast({ message: '이 문장은 음성이 없어요', type: 'error' });
+      setToast({ message: makingVoices ? STILL_MAKING_VOICES : '이 문장은 음성이 없어요', type: 'error' });
       return;
     }
 
@@ -507,7 +516,7 @@ export default function Home() {
 
     dispatch({ type: 'PLAY_SENTENCE', payload: { index } });
     currentSentenceIndexRef.current = index;
-  }, [totalSentences, getUrlForIndex, getNextStep, generatedSets, repeatMode, startAudio, preloadNextTrack, isMergedMode, audioTimeline, dispatch, clearPendingStart]);
+  }, [totalSentences, getUrlForIndex, getNextStep, generatedSets, repeatMode, startAudio, preloadNextTrack, isMergedMode, audioTimeline, dispatch, clearPendingStart, makingVoices]);
 
   const handleTrackEnded = React.useCallback((playerKey: 'A' | 'B') => {
     if (playerKey !== activePlayerRef.current) return;
@@ -566,8 +575,8 @@ export default function Home() {
     // (Treated like the end of the roleplay: a short press means "next line", so an unsaved script is not left.)
     if (move && 'roleplay' in move) roleplayNavRef.current.go(1, true);
     else if (move) playSentence(move.line);
-    else setToast({ message: '이 대본에는 음성이 없어요', type: 'error' });
-  }, [currentSentenceIndex, totalSentences, getUrlForIndex, playSentence]);
+    else setToast({ message: makingVoices ? STILL_MAKING_VOICES : '이 대본에는 음성이 없어요', type: 'error' });
+  }, [currentSentenceIndex, totalSentences, getUrlForIndex, playSentence, makingVoices]);
 
   const handlePrev = React.useCallback(() => {
     const lineStart = activePlayerRef.current === 'Merged'
@@ -897,9 +906,17 @@ export default function Home() {
   };
 
   const loadHistory = async () => {
-    const sessions = (await getSessions()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    let sessions: SavedSession[];
+    try {
+      sessions = (await getSessions()).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    } catch (e) {
+      console.error('The saved list could not be read:', e);
+      setHistoryFailed(true);
+      return historyRef.current;
+    }
     setHistory(sessions);
     setHistoryLoaded(true);
+    setHistoryFailed(false);
     return sessions;
   };
 
@@ -914,10 +931,15 @@ export default function Home() {
   };
 
   // --- Generation ---
-  /** Voices for `lines`, several requests side by side. Lines that got no voice at all stay without one. */
+  /**
+   * Voices for `lines` of one set, several requests side by side. Lines that got no voice at all stay without one.
+   * True when the paid voice read some line without the accent that was picked (its made voices were refused).
+   */
   const generateVoices = async (
-    lines: VoiceLine[], lang: 'Vietnamese' | 'English', isStale: () => boolean, region: 'north' | 'south',
-  ) => {
+    setId: string, lines: VoiceLine[], lang: 'Vietnamese' | 'English', isStale: () => boolean, region: 'north' | 'south',
+    engine: VoiceEngine,
+  ): Promise<boolean> => {
+    let accentMissed = false;
     // Every speaker of the script, so a later request for a few lines picks the same voices.
     const speakers: Record<string, { gender?: Gender }> = {};
     for (const l of [...voiceLines(generatedSetsRef.current[0]?.script ?? []), ...lines]) speakers[l.speaker] = { gender: l.gender };
@@ -927,8 +949,8 @@ export default function Home() {
       try {
         const data = await postJsonWithRetry<VoiceResponse>(
           '/api/generate-audio',
-          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, voiceModel, region, apiKey },
-          { retries: 1, free: voiceEngine === 'free', isCancelled: isStale },
+          { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine, voiceModel, region, apiKey },
+          { retries: 1, free: engine === 'free', isCancelled: isStale },
         );
         if (isStale()) return;
         const made = data.segments.filter(s => s.audioContent);
@@ -937,9 +959,16 @@ export default function Home() {
           const bytes = Uint8Array.from(atob(s.audioContent), c => c.charCodeAt(0));
           urls[s.idx] = URL.createObjectURL(new Blob([bytes], { type: s.mime }));
         }
-        const settled = new Set(made.map(s => s.idx));
+        if (engine === 'gemini' && lang === 'Vietnamese' && made.some(s => !s.regional && !s.instead)) accentMissed = true;
+        // A file joined from the old voices is out of date, though it is for as many lines as before.
+        mergedKeyRef.current = null;
+        if (preparedRef.current?.id === setId) {
+          URL.revokeObjectURL(preparedRef.current.url);
+          preparedRef.current = null;
+        }
+        if (preparingRef.current?.startsWith(`${setId}|`)) preparingRef.current = null;
         updateMap(prev => ({ ...prev, ...urls }));
-        setSpareLines(prev => [...prev.filter(i => !settled.has(i)), ...made.filter(s => s.spare).map(s => s.idx)]);
+        setGeneratedSets(prev => prev.map(set => (set.id === setId ? markVoices(set, made) : set)));
       } catch (e) {
         console.error('[Voice] request failed:', e);
       }
@@ -951,11 +980,18 @@ export default function Home() {
       while (batches.length > 0 && !isStale()) await request(batches.shift()!);
     };
     // The free service refuses when asked for too much at once.
-    await Promise.all(Array.from({ length: voiceEngine === 'free' ? 1 : 3 }, worker));
+    await Promise.all(Array.from({ length: engine === 'free' ? 1 : 3 }, worker));
+    return accentMissed;
   };
 
   // Lines of the script on screen that have no voice.
   const voicelessLines = voiceLines(generatedSets[0]?.script ?? []).filter(l => !getUrlForIndex(l.idx));
+  const spareLines = generatedSets[0]?.spareLines ?? [];
+  const insteadLines = generatedSets[0]?.insteadLines ?? [];
+  const insteadReason = generatedSets[0]?.insteadReason;
+  // Missing lines are made with the voices the script has, whatever the settings say now.
+  const scriptEngine = generatedSets[0]?.voiceEngine ?? voiceEngine;
+  const redoCost = scriptEngine === 'gemini' ? ' 다시 만들면 요금이 나갈 수 있어요.' : '';
 
   const retryVoices = async () => {
     if (isOffline()) {
@@ -964,15 +1000,17 @@ export default function Home() {
     }
     const set = generatedSets[0];
     if (!set || voiceRetrying) return;
-    const wanted = new Set([...spareLines, ...voicelessLines.map(l => l.idx)]);
+    const wanted = new Set([...spareLines, ...insteadLines, ...voicelessLines.map(l => l.idx)]);
     setVoiceRetrying(true);
     openedSetsRef.current = null; // the new voices are worth saving
     await generateVoices(
+      set.id,
       voiceLines(set.script).filter(l => wanted.has(l.idx)),
       language,
       () => generatedSetsRef.current[0]?.id !== set.id,
       // The script keeps the accent it was made in.
       vietnameseAccent,
+      scriptEngine,
     );
     setVoiceRetrying(false);
   };
@@ -989,10 +1027,24 @@ export default function Home() {
    * several requests at a time. Each batch is written into the script as soon as it arrives.
    * Lines the model skipped are asked for once more; whatever is still missing is marked failed.
    * A request that failed is not sent again by itself: it may be paid for already ([다시 받기] asks again).
+   * Goes on while another script is on screen: the notes are then written into the saved copy.
    */
   const runAnalysis = async (setId: string, script: ScriptItem[], targets: number[], lang: string) => {
     if (targets.length === 0) return;
-    const isStale = () => activeSetIdRef.current !== setId;
+    const isStale = () => deletedIdsRef.current.has(setId);
+    const onScreen = () => activeSetIdRef.current === setId;
+    const notes = notesRef.current.get(setId) ?? new Map<number, WordAnalysisObj[]>();
+    notesRef.current.set(setId, notes);
+    notesComingRef.current.add(setId);
+    // After the saves before it, so neither overwrites the other.
+    const storeNotes = () => {
+      saveChainRef.current = saveChainRef.current.then(async () => {
+        const saved = isStale() ? undefined : await getSession(setId);
+        if (!saved) return;
+        await saveSession({ ...saved, sets: saved.sets.map(set => ({ ...set, script: addNotes(set.script, notes) })) });
+        loadHistory();
+      }).catch(e => console.error('[Analysis] could not be saved:', e));
+    };
     const lines = script.map((l, i) => ({
       index: l.segmentIndex ?? i,
       speaker: l.speaker,
@@ -1007,25 +1059,24 @@ export default function Home() {
       try {
         const data = await postJsonWithRetry<AnalysisResponse>(
           '/api/generate-analysis',
-          { language: lang, apiKey, model: modelType, lines, targets: batch },
+          { language: lang, apiKey, model: modelType, lines: contextLines(lines, batch), targets: batch },
           {
             isCancelled: isStale,
             onRetry: (info: RetryInfo) => {
-              if (!isStale()) setAnalysisNote(`풀이 다시 요청 중 (${FAIL_REASON_LABEL[info.reason]})…`);
+              if (onScreen()) setAnalysisNote(`풀이 다시 요청 중 (${FAIL_REASON_LABEL[info.reason]})…`);
             },
           }
         );
         if (isStale()) return [];
         const byIndex = new Map((data.items || []).map(item => [item.index, item.word_analysis]));
-        patchScriptLines(setId, line => {
-          const analysis = line.segmentIndex != null ? byIndex.get(line.segmentIndex) : undefined;
-          return analysis ? { ...line, word_analysis: analysis, analysisStatus: undefined } : line;
-        });
+        byIndex.forEach((analysis, index) => notes.set(index, analysis));
+        if (onScreen()) setGeneratedSets(prev => prev.map(set => (set.id === setId ? { ...set, script: addNotes(set.script, byIndex) } : set)));
+        else storeNotes();
         return batch.filter(idx => !byIndex.has(idx));
       } catch (e) {
         console.error('[Analysis] batch failed:', batch, e);
         // Errors that a retry cannot fix (bad key, bad request) are worth showing right away.
-        if (!isStale() && e instanceof ApiError && !e.retryable) showError(userMessage(e));
+        if (onScreen() && e instanceof ApiError && !e.retryable) showError(userMessage(e));
         batch.forEach(idx => failed.add(idx));
         return [];
       }
@@ -1048,12 +1099,13 @@ export default function Home() {
 
     let missing = await runRound(targets);
     if (missing.length > 0 && !isStale()) {
-      setAnalysisNote('빠진 문장 풀이 다시 요청 중…');
+      if (onScreen()) setAnalysisNote('빠진 문장 풀이 다시 요청 중…');
       missing = await runRound(missing);
     }
+    notesComingRef.current.delete(setId);
     if (isStale()) return;
 
-    setAnalysisNote('');
+    if (onScreen()) setAnalysisNote('');
     missing.forEach(idx => failed.add(idx));
     if (failed.size > 0) {
       patchScriptLines(setId, line =>
@@ -1095,6 +1147,11 @@ export default function Home() {
       setToast({ message: OFFLINE_MESSAGE, type: 'error' });
       return;
     }
+    // The voices being made belong to the script on screen, and would be dropped with it.
+    if (voiceRetrying) {
+      setToast({ message: '음성을 만드는 중이에요. 끝난 뒤에 만들어 주세요.', type: 'error' });
+      return;
+    }
     if (mode === 'analysis' && !input.trim()) {
       setToast({ message: '분석할 문장을 적어 주세요', type: 'error' });
       return;
@@ -1131,6 +1188,7 @@ export default function Home() {
     showError(null);
     setAnalysisNote('');
     setMissedExpressions(null);
+    setAlteredNotice(null);
     activeSetIdRef.current = null;
     isGeneratingRef.current = true;
 
@@ -1144,7 +1202,7 @@ export default function Home() {
       setProgress('대본 쓰는 중…');
 
       // Stage 1: lines + translation only, so the script can be shown and voiced right away.
-      const data = await postJsonWithRetry<{ script: ScriptItem[]; situation?: string; expressions?: UsedExpression[]; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
+      const data = await postJsonWithRetry<{ script: ScriptItem[]; situation?: string; expressions?: UsedExpression[]; altered?: string[]; speakers?: Record<string, { gender?: Gender; role?: string } | null> }>(
         '/api/generate-script',
         {
           input, language: lang,
@@ -1159,7 +1217,7 @@ export default function Home() {
           onRetry: (info: RetryInfo) => setProgress(`다시 시도 중 (${FAIL_REASON_LABEL[info.reason]})…`),
         }
       );
-      const { script, speakers, situation, expressions: usedExpressions } = data;
+      const { script, speakers, situation, expressions: usedExpressions, altered } = data;
 
       const scriptWithIndices: ScriptItem[] = script.map((item: ScriptItem) => {
         const who = speakers?.[item.speaker];
@@ -1174,16 +1232,18 @@ export default function Home() {
         input: input || "Random Topic",
         situation,
         expressions: usedExpressions,
+        voiceEngine,
       });
       const missed = (usedExpressions ?? []).filter(e => !e.used).map(e => e.given);
       if (missed.length > 0) setMissedExpressions({ setId, words: missed });
+      if (altered?.length) setAlteredNotice({ setId, sentences: altered });
 
       activeSetIdRef.current = setId;
       setGeneratedSets(newSets);
       changeRecent(ids => touchRecent(ids, setId));
-      // Made: the boxes empty for the next one. A failed try keeps them, to try again.
-      setInput('');
-      setExpressionInput('');
+      // Made: the boxes empty for the next one, unless the next one is already in them. A failed try keeps them.
+      setInput(prev => (prev === input ? '' : prev));
+      setExpressionInput(prev => (prev === expressionInput ? '' : prev));
       dispatch({ type: 'SET_TOTAL_SENTENCES', payload: globalSegIdx });
 
       // Stage 2: word analysis runs alongside audio generation and fills in as it arrives (not awaited).
@@ -1192,18 +1252,19 @@ export default function Home() {
       setProgress('음성 만드는 중…');
 
       setVietnameseAccent(region);
-      await generateVoices(voiceLines(scriptWithIndices), lang, () => activeSetIdRef.current !== setId, region);
+      const accentMissed = await generateVoices(setId, voiceLines(scriptWithIndices), lang, () => activeSetIdRef.current !== setId, region, voiceEngine);
+      if (accentMissed) setToast({ message: '고른 지역 발음을 쓰지 못해 제미나이 기본 목소리로 읽었어요.', type: 'error' });
 
       setAudioLoading(false);
       setProgress('');
 
-      if (globalSegIdx > 0) dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
+      // The first voices can be played while the rest are made: then the place stays where the user is.
+      startedEarlyRef.current = currentSentenceIndexRef.current >= 0;
+      if (globalSegIdx > 0 && !startedEarlyRef.current) dispatch({ type: 'SET_CURRENT_INDEX', payload: 0 });
     } catch (error: any) {
       console.error(error);
       isGeneratingRef.current = false;
-      const message = userMessage(error);
-      // A bad key or a bad request fails the same way again; anything else is worth one more try.
-      showError(message, message !== API_KEY_MESSAGE && !(error instanceof ApiError && error.reason === 'bad_request'));
+      showError(userMessage(error), canTryAgain(error));
     } finally {
       setLoading(false);
       setAudioLoading(false);
@@ -1272,7 +1333,7 @@ export default function Home() {
 
       if (isGeneratingRef.current && !loading && !audioLoading) {
         isGeneratingRef.current = false;
-        if (getUrlForIndex(0)) playSentence(0);
+        if (getUrlForIndex(0) && !startedEarlyRef.current) playSentence(0);
       }
     }
   }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth, saveAttempt]);
@@ -1298,11 +1359,9 @@ export default function Home() {
       setToast({ message: `${loading ? '대본' : '음성'}을 만드는 중이에요. 끝난 뒤에 열어 주세요.`, type: 'error' });
       return false;
     }
-    // A session saved while analysis was still arriving: nothing is fetching those lines any more,
-    // so show them as "not received" with the retry button instead of a spinner.
     const sets = session.sets.map(set => ({
       ...set,
-      script: set.script.map(l => (l.analysisStatus === 'pending' ? { ...l, analysisStatus: 'failed' as const } : l)),
+      script: reopenLines(set.script, notesRef.current.get(set.id), notesComingRef.current.has(set.id)),
     }));
     activeSetIdRef.current = sets[0]?.id ?? null;
     openedSetsRef.current = sets;
@@ -1461,7 +1520,14 @@ export default function Home() {
       onConfirm: async () => {
         deletedIdsRef.current.add(id);
         await saveChainRef.current;
-        await deleteSession(id);
+        try {
+          await deleteSession(id);
+        } catch (e) {
+          console.error('Could not delete:', e);
+          deletedIdsRef.current.delete(id); // still there, so it can still be saved
+          setToast({ message: '지우지 못했어요. 다시 해 주세요.', type: 'error' });
+          return;
+        }
         if (favorites.includes(id)) saveFavorites(favorites.filter(f => f !== id));
         changeRecent(ids => ids.filter(r => r !== id));
         loadHistory();
@@ -1474,10 +1540,17 @@ export default function Home() {
       message: '저장된 대본을 모두 삭제할까요? 되돌릴 수 없어요.',
       confirmText: '전체 삭제',
       onConfirm: async () => {
-        history.forEach(s => deletedIdsRef.current.add(s.id));
-        if (sessionId) deletedIdsRef.current.add(sessionId);
+        const ids = [...history.map(s => s.id), ...(sessionId ? [sessionId] : [])].filter(id => !deletedIdsRef.current.has(id));
+        ids.forEach(id => deletedIdsRef.current.add(id));
         await saveChainRef.current;
-        await clearSessions();
+        try {
+          await clearSessions();
+        } catch (e) {
+          console.error('Could not delete all:', e);
+          ids.forEach(id => deletedIdsRef.current.delete(id));
+          setToast({ message: '지우지 못했어요. 대본은 그대로 있어요. 다시 해 주세요.', type: 'error' });
+          return;
+        }
         setHistory([]);
         saveFavorites([]);
         changeRecent(() => []);
@@ -1495,7 +1568,11 @@ export default function Home() {
       changeRecent(ids => touchRecent(ids, session.id));
     },
     openFromWindow: (session: SavedSession) => {
-      if (loadSession(session)) changeRecent(ids => touchRecent(ids, session.id));
+      if (session.id === sessionId) {
+        setShowHistory(false);
+        setHomeOpen(false);
+      } else if (!loadSession(session)) return;
+      changeRecent(ids => touchRecent(ids, session.id));
     },
     toggleStar: (id: string) => {
       if (!favorites.includes(id)) changeRecent(ids => touchRecent(ids, id));
@@ -1643,7 +1720,7 @@ export default function Home() {
         <div role="alert" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs sm:text-sm">
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">{error}</span>
-          {error === API_KEY_MESSAGE && (
+          {(error === API_KEY_MESSAGE || error === NO_MODEL_MESSAGE) && (
             <button onClick={() => setShowAdvanced(true)} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
               설정 열기
             </button>
@@ -1655,6 +1732,16 @@ export default function Home() {
           )}
           <button onClick={() => showError(null)} aria-label="오류 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors">
             <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {historyFailed && (
+        <div role="alert" data-banner="history-failed" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs sm:text-sm">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="flex-1 min-w-0 font-medium leading-tight">저장된 대본을 불러오지 못했어요. 지워진 것은 아니에요. 계속 안 되면 앱을 껐다 켜 주세요.</span>
+          <button onClick={() => loadHistory()} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
+            다시 불러오기
           </button>
         </div>
       )}
@@ -1677,13 +1764,15 @@ export default function Home() {
         </div>
       )}
 
-      {hasScript && !loading && !showHome && !voiceNoticeClosed && (voicelessLines.length > 0 || spareLines.length > 0) && (
+      {hasScript && !loading && !showHome && !voiceNoticeClosed && (voicelessLines.length > 0 || spareLines.length > 0 || insteadLines.length > 0) && (
         <div role="status" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">
             {voicelessLines.length > 0
-              ? `음성이 없는 문장이 ${voicelessLines.length}개 있어요.${voiceEngine === 'gemini' ? ' 다시 만들면 요금이 나갈 수 있어요.' : ''}`
-              : '남녀 목소리를 만들지 못해 예비 목소리 하나로 읽어요.'}
+              ? `음성이 없는 문장이 ${voicelessLines.length}개 있어요.${redoCost}`
+              : spareLines.length > 0
+                ? `남녀 목소리를 만들지 못해 예비 목소리 하나로 읽어요.${redoCost}`
+                : `제미나이 목소리를 만들지 못해${insteadReason ? `(${FAIL_REASON_LABEL[insteadReason]})` : ''} 무료 목소리로 읽어요.${redoCost}`}
           </span>
           <button onClick={retryVoices} disabled={voiceRetrying} className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-white dark:text-amber-100 font-bold transition-colors">
             <RefreshCw size={12} className={voiceRetrying ? 'animate-spin' : ''} /> {voiceRetrying ? '만드는 중' : '다시 만들기'}
@@ -1699,6 +1788,18 @@ export default function Home() {
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">대본에 못 넣은 표현: {missedExpressions.words.join(', ')}</span>
           <button onClick={() => setMissedExpressions(null)} aria-label="못 넣은 표현 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {alteredNotice && alteredNotice.setId === sessionId && !showHome && (
+        <div role="status" data-banner="altered" className="flex-none flex items-center gap-2 px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs sm:text-sm">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="flex-1 min-w-0 font-medium leading-tight line-clamp-3">
+            적은 글과 다르게 나왔거나 빠진 문장이 {alteredNotice.sentences.length}개 있어요: {alteredNotice.sentences.join(' / ')}
+          </span>
+          <button onClick={() => setAlteredNotice(null)} aria-label="달라진 문장 알림 닫기" className="shrink-0 p-1 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors">
             <X size={14} />
           </button>
         </div>
@@ -1840,6 +1941,7 @@ export default function Home() {
           onToggleFavorite={handleToggleStar}
           onDelete={handleDeleteItem}
           onClearAll={clearHistoryAll}
+          unreadable={historyFailed}
           onNew={composeFromWindow}
           onClose={() => setShowHistory(false)}
         />
