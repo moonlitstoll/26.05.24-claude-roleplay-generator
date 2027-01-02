@@ -37,8 +37,26 @@ describe('sentence analysis: what came back against what was typed', () => {
   });
   it('a sentence changed behind a name or a time is still reported', () => {
     expect(alteredSentences('A: Hello. B: Hi, how are you?', lines('Hello.', 'Hi.'))).toEqual(['Hi, how are you']);
-    expect(alteredSentences('00:15 Bye now', lines('Bye'))).toEqual(['Bye now']);
+    expect(alteredSentences('00:12 Hi\n00:15 Bye now', lines('Hi', 'Bye'))).toEqual(['Bye now']);
     expect(alteredSentences('Em bao nhiêu tuổi? 25.', lines('Em bao nhiêu tuổi?'))).toEqual(['25']);
+  });
+  it('prices, ages and times that were said are part of the sentence', () => {
+    expect(alteredSentences('Bao nhiêu tiền? 50.000 đồng một cân.', lines('Bao nhiêu tiền?', '15.000 đồng một cân.'))).toEqual(['50.000 đồng một cân']);
+    expect(alteredSentences('1.250.000 đồng.', lines('3.750.000 đồng.'))).toEqual(['1.250.000 đồng']);
+    expect(alteredSentences('How old are you? 25. And you?', lines('How old are you?', 'And you?'))).toEqual(['25']);
+    expect(alteredSentences('Which one? B. Why?', lines('Which one?', 'Why?'))).toEqual(['B']);
+    expect(alteredSentences('- Mấy giờ rồi?\n- 7:30.\n- Cảm ơn.', lines('Mấy giờ rồi?', 'Cảm ơn.'))).toEqual(['7:30']);
+    expect(alteredSentences('Mấy giờ gặp? 7:30 tối nay nhé.', lines('Mấy giờ gặp?', '8:30 tối nay nhé.'))).toEqual(['7:30 tối nay nhé']);
+    expect(alteredSentences('7:30 tối nay nhé.', lines('8:30 tối nay nhé.'))).toEqual(['7:30 tối nay nhé']);
+  });
+  it('a few words before a colon are a speaker only where there is another one', () => {
+    expect(alteredSentences('The problem is this: I am broke.', lines('I am broke.'))).toEqual(['The problem is this: I am broke']);
+    expect(alteredSentences('Nghe này. Nhớ nhé: đừng đi.', lines('Nghe này.', 'Đừng đi.'))).toEqual(['Nhớ nhé: đừng đi']);
+  });
+  it('a long run of dots and spaces does not hold the server up', () => {
+    const at = performance.now();
+    alteredSentences('.'.repeat(667) + ' '.repeat(1333), lines('a'));
+    expect(performance.now() - at).toBeLessThan(200);
   });
   it('a word inside another word does not count as there', () => {
     expect(alteredSentences('I can', lines('I cannot'))).toEqual(['I can']);
@@ -47,8 +65,12 @@ describe('sentence analysis: what came back against what was typed', () => {
     const typed = 'I like tea. (차가 좋아)\nI like milk (우유가 좋아).\n엄마: I like rice.\n밥 먹었어?';
     expect(alteredSentences(typed, lines('I like tea.', 'I like milk.', 'I like rice.', 'Did you eat?'))).toEqual([]);
     expect(alteredSentences(typed, lines('I like tea.', 'Did you eat?'))).toEqual(['I like milk', 'I like rice']);
+    expect(alteredSentences('I like tea (ㅋㅋ).', lines('I like tea.'))).toEqual([]);
   });
   it('Korean is translated first, so it is not compared', () => {
     expect(alteredSentences('밥 먹었어?', lines('Em ăn cơm chưa?'))).toEqual([]);
+    expect(alteredSentences('밥 먹었어? ㅋㅋㅋ', lines('Em ăn cơm chưa?'))).toEqual([]);
+    expect(alteredSentences('응. OK!', lines('Ừ. Được!'))).toEqual([]);
+    expect(alteredSentences('내일 카페에서 만나자\nOK, see you', lines('Mai gặp ở quán cà phê nhé', 'Ừ, hẹn gặp'))).toEqual([]);
   });
 });
