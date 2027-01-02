@@ -1501,7 +1501,7 @@ export default function Home() {
    */
   /** `onItsOwn`: the end of a roleplay while listening on (not a button the user pressed). */
   const goToRoleplay = (step: 1 | -1, onItsOwn = false) => {
-    clearPendingStart();
+    // The next line waiting out its silence is left alone here: when nothing can be opened now, it still has to start.
     // A new script that is not saved would be lost by moving on by itself: it starts again instead.
     // A button the user pressed still moves on (the red line has told them).
     const unsaved = onItsOwn && unsavedIdRef.current !== null && unsavedIdRef.current === generatedSetsRef.current[0]?.id;
