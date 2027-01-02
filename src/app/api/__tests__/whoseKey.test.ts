@@ -1,21 +1,20 @@
-// Who may use the key kept on the server. Google's answers are made up here; any other address throws.
+// Whose key pays: a deployed server never uses its own. Google's answers are made up here; any other address throws.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { POST as script } from '../generate-script/route';
 import { POST as analysis } from '../generate-analysis/route';
 import { POST as audio } from '../generate-audio/route';
+import { API_KEY_MESSAGE, ApiError, userMessage } from '../../../utils/apiRetry';
 
 vi.mock('node-edge-tts', () => ({ EdgeTTS: class { async *streamAudio() { yield Buffer.from('free'); } } }));
 
 const SERVER = 'server-key';
 const OWN = 'own-key';
-const PASSWORD = 'made-up for this test';
 
 let keys: (string | null)[];
 beforeEach(() => {
   keys = [];
   vi.stubEnv('GEMINI_API_KEY', SERVER);
-  vi.stubEnv('APP_PASSWORD', PASSWORD);
   for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
   vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit) => {
     if (!String(url).startsWith('https://generativelanguage.googleapis.com')) throw new Error('outside address: ' + url);
@@ -43,44 +42,33 @@ for (const [name, route, body] of ROUTES) {
     return { status: res.status, data: await res.json() };
   };
   describe(name, () => {
-    it('no password: refused, nothing is asked of Google', async () => {
-      expect(await ask({})).toMatchObject({ status: 401, data: { reason: 'password_missing', retryable: false } });
-      expect(keys).toEqual([]);
-    });
-    it('wrong password: refused, nothing is asked of Google', async () => {
-      for (const password of ['wrong', PASSWORD + 'x', PASSWORD.slice(0, -1)]) {
-        expect(await ask({ password })).toMatchObject({ status: 401, data: { reason: 'password_wrong', retryable: false } });
-      }
-      expect(keys).toEqual([]);
-    });
-    it('right password: the server key is used', async () => {
-      expect((await ask({ password: ` ${PASSWORD} ` })).status).toBe(200);
-      expect(keys).toEqual([SERVER]);
-    });
-    it('only a key of one\'s own: that key is used', async () => {
-      expect((await ask({ apiKey: OWN })).status).toBe(200);
-      expect((await ask({ apiKey: OWN, password: 'wrong' })).status).toBe(200);
-      expect(keys).toEqual([OWN, OWN]);
-    });
-    it('no password set on the server: its key is never used', async () => {
-      for (const unset of ['', '   ']) {
-        vi.stubEnv('APP_PASSWORD', unset);
+    it('deployed: the server key is never used, with or without a key of one\'s own', async () => {
+      for (const env of ['production', 'test', '']) {
+        vi.stubEnv('NODE_ENV', env);
         await ask({});
-        await ask({ password: unset });
-        await ask({ password: 'anything' });
+        await ask({ apiKey: '' });
       }
       expect(keys).toEqual([]);
+    });
+    it('deployed: the key typed in the app is used', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
       expect((await ask({ apiKey: OWN })).status).toBe(200);
       expect(keys).toEqual([OWN]);
+    });
+    it('run on the PC for development: the key kept there is used', async () => {
+      vi.stubEnv('NODE_ENV', 'development');
+      expect((await ask({})).status).toBe(200);
+      expect(keys).toEqual([SERVER]);
     });
   });
 }
 
-it('free voices need no password', async () => {
-  const res = await audio(new NextRequest('http://localhost/api', {
-    method: 'POST', body: JSON.stringify({ ...ROUTES[2][2], engine: 'free' }),
-  }));
-  expect(res.status).toBe(200);
-  expect((await res.json()).segments[0].audioContent).not.toBe('');
-  expect(keys).toEqual([]);
+it('no key in the app: the page is told to add one in the settings', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  for (const [, route, body] of ROUTES.slice(0, 2)) {
+    const res = await route(new NextRequest('http://localhost/api', { method: 'POST', body: JSON.stringify(body) }));
+    expect(res.status).toBe(400);
+    const { details, reason, retryable } = await res.json();
+    expect(userMessage(new ApiError(details, reason, retryable))).toBe(API_KEY_MESSAGE);
+  }
 });
