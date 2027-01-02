@@ -53,6 +53,7 @@ import ComposePanel from '../components/ComposePanel';
 import StudyToolbar from '../components/StudyToolbar';
 import Toast, { ToastState } from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
+import { unsavedWarning } from '../utils/unsaved';
 
 // Word analysis is requested in small batches sent side by side (measured 2026-11-18:
 // 3 lines per batch answers in about 7s; one big request took 20-55s).
@@ -1094,7 +1095,7 @@ export default function Home() {
   useEffect(() => { retryFailedAnalysisRef.current = retryFailedAnalysis; });
   const handleRetryAnalysis = React.useCallback(() => retryFailedAnalysisRef.current(), []);
 
-  const handleGenerate = async () => {
+  const handleGenerate = async ({ discardUnsaved = false }: { discardUnsaved?: boolean } = {}) => {
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -1115,6 +1116,12 @@ export default function Home() {
     const problem = expressionProblem(expressions, turnCount);
     if (problem) {
       setToast({ message: problem, type: 'error' });
+      return;
+    }
+    // Asked last, right before the script on screen is cleared.
+    const warning = unsavedWarning(unsavedId, generatedSets[0]?.id, history.map(s => s.id));
+    if (warning && !discardUnsaved) {
+      setConfirmState({ message: warning, confirmText: '새로 만들기', onConfirm: () => handleGenerate({ discardUnsaved: true }) });
       return;
     }
     const lang = draftLanguage;
@@ -1666,8 +1673,8 @@ export default function Home() {
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">
             {history.some(s => s.id === unsavedId)
-              ? '음성·풀이까지는 저장하지 못했어요. 다른 대본을 열면 저장 안 된 부분이 사라져요.'
-              : '이 대본을 저장하지 못했어요. 다른 대본을 열면 사라져요.'}
+              ? '음성·풀이까지는 저장하지 못했어요. 다른 대본을 열거나 새로 만들면 저장 안 된 부분이 사라져요.'
+              : '이 대본을 저장하지 못했어요. 다른 대본을 열거나 새로 만들면 사라져요.'}
             {playsOn(repeatMode) && ' 저장될 때까지 이 대본만 반복해요.'}
           </span>
           <button onClick={() => { manualSaveRef.current = true; setSaveAttempt(n => n + 1); }} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
