@@ -69,6 +69,15 @@ const analysisBatchSize = (lineCount: number) => (lineCount <= 12 ? 3 : 4);
 // Word notes are open so that a sentence opened by tapping shows its full explanation.
 const DRILL_VIEW_START = { showAnalysis: false, showBreakdown: true };
 
+/** What the form for a new script holds. */
+interface Draft {
+  input: string;
+  expressionInput: string;
+  mode: ComposeMode;
+  language: ComposeLanguage;
+  turnCount: number;
+}
+
 type Gender = 'male' | 'female';
 type VoiceLine = Pick<ScriptItem, 'text' | 'speaker' | 'gender'> & { idx: number };
 
@@ -108,9 +117,10 @@ export default function Home() {
   const [audioLoading, setAudioLoading] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState<string | null>(null);
-  // The error line offers [다시 시도] when making the script failed for a reason another try can fix.
-  const [errorRetry, setErrorRetry] = useState(false);
-  const showError = (text: string | null, retry = false) => {
+  // The error line offers [다시 시도] when making the script failed for a reason another try can fix. It asks for the
+  // script that failed: the form may already hold the next topic.
+  const [errorRetry, setErrorRetry] = useState<Draft | null>(null);
+  const showError = (text: string | null, retry: Draft | null = null) => {
     setError(text);
     setErrorRetry(retry);
   };
@@ -1157,7 +1167,11 @@ export default function Home() {
   useEffect(() => { retryFailedAnalysisRef.current = retryFailedAnalysis; });
   const handleRetryAnalysis = React.useCallback(() => retryFailedAnalysisRef.current(), []);
 
-  const handleGenerate = async ({ discardUnsaved = false }: { discardUnsaved?: boolean } = {}) => {
+  const typed: Draft = { input, expressionInput, mode, language: draftLanguage, turnCount };
+  /** `again`: a request that failed, sent once more instead of what is in the form now. */
+  const handleGenerate = async ({ discardUnsaved = false, again }: { discardUnsaved?: boolean; again?: Draft } = {}) => {
+    const asked = again ?? typed;
+    const { input, expressionInput, mode, language: lang, turnCount } = asked;
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -1188,10 +1202,9 @@ export default function Home() {
     // Asked last, right before the script on screen is cleared.
     const warning = unsavedWarning(unsavedId, generatedSets[0]?.id, history.map(s => s.id));
     if (warning && !discardUnsaved) {
-      setConfirmState({ message: warning, confirmText: '새로 만들기', onConfirm: () => handleGenerate({ discardUnsaved: true }) });
+      setConfirmState({ message: warning, confirmText: '새로 만들기', onConfirm: () => handleGenerate({ discardUnsaved: true, again }) });
       return;
     }
-    const lang = draftLanguage;
     setLanguage(lang);
     languageRef.current = lang;
     setHomeOpen(false);
@@ -1285,7 +1298,7 @@ export default function Home() {
     } catch (error: any) {
       console.error(error);
       isGeneratingRef.current = false;
-      showError(userMessage(error), canTryAgain(error));
+      showError(userMessage(error), canTryAgain(error) ? asked : null);
     } finally {
       setLoading(false);
       setAudioLoading(false);
@@ -1757,7 +1770,7 @@ export default function Home() {
             </button>
           )}
           {errorRetry && !loading && (
-            <button onClick={() => handleGenerate()} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
+            <button onClick={() => handleGenerate({ again: errorRetry })} className="shrink-0 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold transition-colors">
               다시 시도
             </button>
           )}
