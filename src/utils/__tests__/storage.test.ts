@@ -40,3 +40,23 @@ describe('a connection that was lost', () => {
     await expect(storage.saveSession(session)).resolves.toBeUndefined();
   });
 });
+
+describe('failures reach the caller', () => {
+  it('a list that cannot be read is not an empty list', async () => {
+    openDB.mockRejectedValueOnce(new DOMException('no', 'UnknownError'));
+    await expect(storage.getSessions()).rejects.toThrow();
+    openDB.mockResolvedValue(fails('UnknownError'));
+    await expect(storage.getSessions()).rejects.toThrow();
+  });
+  it('a script that was not deleted, one or all', async () => {
+    openDB.mockResolvedValue(fails('UnknownError'));
+    await expect(storage.deleteSession('a')).rejects.toThrow();
+    await expect(storage.clearSessions()).rejects.toThrow();
+  });
+  it('nothing is thrown when it works', async () => {
+    openDB.mockResolvedValue(works());
+    expect(await storage.getSessions()).toEqual([session]);
+    await storage.deleteSession('a');
+    await storage.clearSessions();
+  });
+});

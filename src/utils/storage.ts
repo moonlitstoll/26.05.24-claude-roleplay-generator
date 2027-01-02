@@ -51,32 +51,14 @@ const withDB = async <T>(work: (db: IDBPDatabase) => Promise<T>): Promise<T> => 
     }
 };
 
-// Throws on failure so the caller can tell the user the script was not saved.
+// All of these throw on failure, so the caller can tell the user: a script that was not saved, a list that could
+// not be read (not the same as an empty one), a script that is still there.
 export const saveSession = async (session: SavedSession) => {
     await withDB(db => db.put(STORE_NAME, session));
 };
 
-export const getSessions = async (): Promise<SavedSession[]> => {
-    try {
-        return await withDB(db => db.getAll(STORE_NAME));
-    } catch (e) {
-        console.error('[Storage] Failed to get sessions:', e);
-        return [];
-    }
-};
+export const getSessions = (): Promise<SavedSession[]> => withDB(db => db.getAll(STORE_NAME));
 
-export const deleteSession = async (id: string) => {
-    try {
-        await withDB(db => db.delete(STORE_NAME, id));
-    } catch (e) {
-        console.error('[Storage] Failed to delete session:', e);
-    }
-};
+export const deleteSession = (id: string): Promise<void> => withDB(db => db.delete(STORE_NAME, id));
 
-export const clearSessions = async () => {
-    try {
-        await withDB(db => db.clear(STORE_NAME));
-    } catch (e) {
-        console.error('[Storage] Failed to clear sessions:', e);
-    }
-};
+export const clearSessions = (): Promise<void> => withDB(db => db.clear(STORE_NAME));
