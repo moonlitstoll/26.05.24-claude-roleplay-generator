@@ -1380,11 +1380,6 @@ export default function Home() {
     autoplayIdRef.current = null;
     // The script being made would end up with this one's voices, and this one with its.
     if (loading || voiceRetrying) {
-      if (auto) {
-        [audioRefA, audioRefB, mergedAudioRef].forEach(ref => ref.current?.pause());
-        dispatch({ type: 'SET_PLAYING', payload: false });
-        return false;
-      }
       setToast({ message: `${loading ? '대본' : '음성'}을 만드는 중이에요. 끝난 뒤에 열어 주세요.`, type: 'error' });
       return false;
     }
@@ -1497,7 +1492,9 @@ export default function Home() {
     // A new script that is not saved would be lost by moving on by itself: it starts again instead.
     // A button the user pressed still moves on (the red line has told them).
     const unsaved = onItsOwn && unsavedIdRef.current !== null && unsavedIdRef.current === generatedSetsRef.current[0]?.id;
-    const target = unsaved ? null : neighborRoleplay(playlistFor(repeatModeRef.current, ordered, favorites), generatedSetsRef.current[0]?.id, step, hasVoice);
+    // While voices are made again nothing else can be opened: listening goes on with this script until they are in.
+    const stays = unsaved || (onItsOwn && voiceRetrying);
+    const target = stays ? null : neighborRoleplay(playlistFor(repeatModeRef.current, ordered, favorites), generatedSetsRef.current[0]?.id, step, hasVoice);
     if (target) {
       loadSession(target, { auto: true });
       return;
