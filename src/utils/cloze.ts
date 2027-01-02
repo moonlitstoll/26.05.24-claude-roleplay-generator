@@ -146,11 +146,28 @@ function hiddenRanges(text: string, { tokens }: Chunk, units: Unit[]): [number, 
   return ranges;
 }
 
+/**
+ * No notes (still being written, or failed): which words belong together is unknown, so the whole sentence is
+ * covered at every level. Showing it would give the answer away. Not ok only when there is no word at all.
+ */
+function coverWhole(text: string): ClozeResult {
+  const match = text.match(/[\p{L}\p{N}](?:.*[\p{L}\p{N}\p{M}])?/su);
+  if (!match) return { ok: false, parts: [], marks: [] };
+  const start = match.index ?? 0;
+  const end = start + match[0].length;
+  const parts: ClozePart[] = [
+    { type: 'text', value: text.slice(0, start) },
+    { type: 'blank', answer: match[0] },
+    { type: 'text', value: text.slice(end) },
+  ];
+  return { ok: true, parts: parts.filter(p => p.type === 'blank' || p.value), marks: [] };
+}
+
 export function buildCloze(line: ScriptItem, idx: number, round: number, level: ClozeLevel): ClozeResult {
   const text = (line.text || '').normalize('NFC');
   const chunks = locateChunks(text, line);
   const units = chunks.flatMap(chunkUnits);
-  if (units.length === 0) return { ok: false, parts: [], marks: [] };
+  if (units.length === 0) return coverWhole(text);
 
   const rand = mulberry32((idx + 1) * 100003 + round * 131 + LEVEL_SEED[level]);
   const hidden = pickUnits(units, RATIO[level], rand);
