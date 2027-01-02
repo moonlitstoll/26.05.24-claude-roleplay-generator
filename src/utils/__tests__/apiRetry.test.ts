@@ -42,6 +42,13 @@ describe('an answer that never comes', () => {
     });
     expect(await send()).toBe('timeout');
     expect(asked).toBe(1);
+    // Free voices are asked for twice, and nothing else can be opened meanwhile: no more than about a minute each.
+    asked = 0;
+    const ended = vi.fn();
+    postJsonWithRetry('/x', {}, { free: true, retries: 1 }).catch(ended);
+    await vi.advanceTimersByTimeAsync(150000);
+    expect(ended).toHaveBeenCalled();
+    expect(asked).toBe(2);
   });
 });
 

@@ -95,16 +95,18 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 // up the overdue timer ran before the answer that had come meanwhile was read, and threw it away. A stopped page
 // counts as one second at most.
 export const GIVE_UP_SECONDS = 160;
+// What costs nothing (free voices, usually seconds) is asked for again, so it is given up sooner.
+const FREE_GIVE_UP_SECONDS = 70;
 // Past this the user is told that it is still being made.
 const SLOW_SECONDS = 30;
 
-async function postJsonOnce<T>(url: string, body: unknown, onSlow?: () => void): Promise<T> {
+async function postJsonOnce<T>(url: string, body: unknown, limit: number, onSlow?: () => void): Promise<T> {
   const giveUp = new AbortController();
   let seconds = 0;
   const timer = setInterval(() => {
     seconds++;
     if (seconds === SLOW_SECONDS) onSlow?.();
-    if (seconds >= GIVE_UP_SECONDS) giveUp.abort();
+    if (seconds >= limit) giveUp.abort();
   }, 1000);
   try {
     return await postJson<T>(url, body, giveUp.signal);
@@ -174,7 +176,7 @@ export async function postJsonWithRetry<T>(
 
   for (let attempt = 0; ; attempt++) {
     try {
-      return await postJsonOnce<T>(url, body, onSlow);
+      return await postJsonOnce<T>(url, body, free ? FREE_GIVE_UP_SECONDS : GIVE_UP_SECONDS, onSlow);
     } catch (e) {
       const err = e instanceof ApiError ? e : new ApiError(String(e), 'other', false);
       const again = free ? err.retryable : NOT_CHARGED.includes(err.reason);
