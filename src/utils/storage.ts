@@ -33,36 +33,32 @@ const getDB = async (): Promise<IDBPDatabase> => {
     return dbInstance;
 };
 
-// Throws on failure so the caller can tell the user the script was not saved.
-export const saveSession = async (session: SavedSession) => {
+/**
+ * Runs `work` on the kept connection. A phone can close it behind the page (memory, storage cleanup), and every
+ * call on it then fails until the app restarts: so after a failure it is dropped, and the work is done once more
+ * on a new one.
+ */
+const withDB = async <T>(work: (db: IDBPDatabase) => Promise<T>): Promise<T> => {
+    const kept = dbInstance;
     const db = await getDB();
-    await db.put(STORE_NAME, session);
-};
-
-export const getSessions = async (): Promise<SavedSession[]> => {
     try {
-        const db = await getDB();
-        return db.getAll(STORE_NAME);
+        return await work(db);
     } catch (e) {
-        console.error('[Storage] Failed to get sessions:', e);
-        return [];
+        if (dbInstance === db) dbInstance = null;
+        db.close();
+        if (db !== kept) throw e; // it was new already
+        return withDB(work);
     }
 };
 
-export const deleteSession = async (id: string) => {
-    try {
-        const db = await getDB();
-        await db.delete(STORE_NAME, id);
-    } catch (e) {
-        console.error('[Storage] Failed to delete session:', e);
-    }
+// All of these throw on failure, so the caller can tell the user: a script that was not saved, a list that could
+// not be read (not the same as an empty one), a script that is still there.
+export const saveSession = async (session: SavedSession) => {
+    await withDB(db => db.put(STORE_NAME, session));
 };
 
-export const clearSessions = async () => {
-    try {
-        const db = await getDB();
-        await db.clear(STORE_NAME);
-    } catch (e) {
-        console.error('[Storage] Failed to clear sessions:', e);
-    }
-};
+export const getSessions = (): Promise<SavedSession[]> => withDB(db => db.getAll(STORE_NAME));
+
+export const deleteSession = (id: string): Promise<void> => withDB(db => db.delete(STORE_NAME, id));
+
+export const clearSessions = (): Promise<void> => withDB(db => db.clear(STORE_NAME));

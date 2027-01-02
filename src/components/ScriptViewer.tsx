@@ -122,25 +122,16 @@ const ScriptLine = React.memo(function ScriptLine({
 
   // In the drill the translation is already above the sentence when the eye is on.
   const showTranslationBox = !drillMode || !showAnalysis;
-  // Shared by both views: under every sentence normally, and under an opened sentence in the drill.
-  const explanation = (
-    <div className="mt-0.5 pt-1 border-t border-slate-100 dark:border-slate-700">
-      {showTranslationBox && line.translation && (
-        <div onClick={play} className="rounded-xl px-2.5 py-1 border mb-1 bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-100 dark:border-indigo-900 cursor-pointer">
-          <p className="text-slate-700 dark:text-slate-300 text-[16px] leading-[1.5] whitespace-pre-line font-medium">
-            {line.translation.replace(/\\n/g, '\n')}
-          </p>
-        </div>
-      )}
-
-      {analysis.length === 0 && line.analysisStatus === 'pending' && (
+  const notesStatus = analysis.length === 0 && line.analysisStatus && (
+    <>
+      {line.analysisStatus === 'pending' && (
         <div className="flex items-center gap-2 px-1 py-1 text-slate-500 dark:text-slate-400">
           <RefreshCw size={13} className="animate-spin shrink-0" />
           <span className="text-[13px] font-bold">{pendingNote || '풀이 작성 중…'}</span>
         </div>
       )}
 
-      {analysis.length === 0 && line.analysisStatus === 'failed' && (
+      {line.analysisStatus === 'failed' && (
         <div className="py-2 px-3 my-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 min-w-0">
             <AlertTriangle size={15} className="shrink-0" />
@@ -156,6 +147,20 @@ const ScriptLine = React.memo(function ScriptLine({
           )}
         </div>
       )}
+    </>
+  );
+  // Shared by both views: under every sentence normally, and under an opened sentence in the drill.
+  const explanation = (
+    <div className="mt-0.5 pt-1 border-t border-slate-100 dark:border-slate-700">
+      {showTranslationBox && line.translation && (
+        <div onClick={play} className="rounded-xl px-2.5 py-1 border mb-1 bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-100 dark:border-indigo-900 cursor-pointer">
+          <p className="text-slate-700 dark:text-slate-300 text-[16px] leading-[1.5] whitespace-pre-line font-medium">
+            {line.translation.replace(/\\n/g, '\n')}
+          </p>
+        </div>
+      )}
+
+      {notesStatus}
 
       {analysis.length > 0 && (
         <div
@@ -237,6 +242,7 @@ const ScriptLine = React.memo(function ScriptLine({
           allOpen={showAnalysis && showBreakdown}
           onJump={play}
           explanation={explanation}
+          notesStatus={notesStatus}
         />
       ) : (
         <>

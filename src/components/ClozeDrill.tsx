@@ -14,6 +14,8 @@ interface ClozeDrillProps {
   onJump: () => void;
   /** The card's normal notes, shown under the sentence once it is open. */
   explanation: React.ReactNode;
+  /** Why there are no notes (still being written, or failed with a button to ask again). Gives nothing away, so it shows on a covered card. */
+  notesStatus?: React.ReactNode;
 }
 
 // A separate underline per word over transparent text, so the blank is as wide as the answer and opening it
@@ -47,7 +49,7 @@ function Blank({ text, revealed, onFlip }: { text: string; revealed: boolean; on
 }
 
 /** Tap anywhere on the sentence to open or cover this card; tap the translation to play the line. */
-export default function ClozeDrill({ line, drill, showTranslation, allOpen, onJump, explanation }: ClozeDrillProps) {
+export default function ClozeDrill({ line, drill, showTranslation, allOpen, onJump, explanation, notesStatus }: ClozeDrillProps) {
   const [flipped, setFlipped] = useState(false);
   const [prevAllOpen, setPrevAllOpen] = useState(allOpen);
   if (prevAllOpen !== allOpen) {
@@ -57,15 +59,11 @@ export default function ClozeDrill({ line, drill, showTranslation, allOpen, onJu
   const revealed = allOpen !== flipped;
   const flip = () => setFlipped(f => !f);
 
+  // Not one word in the line: nothing to cover.
   if (!drill.ok) {
     return (
-      <div>
-        <div onClick={onJump} className="text-lg sm:text-xl leading-snug px-1 font-medium text-slate-400 dark:text-slate-500 cursor-pointer">
-          {line.text}
-          <span className="ml-2 text-[11px] font-medium text-slate-400 dark:text-slate-500">(풀이가 없어 가릴 수 없어요)</span>
-        </div>
-        {/* Says why: still being written, or failed with a button to ask again. */}
-        {line.analysisStatus && explanation}
+      <div onClick={onJump} className="text-lg sm:text-xl leading-snug px-1 font-medium text-slate-400 dark:text-slate-500 cursor-pointer">
+        {line.text}
       </div>
     );
   }
@@ -84,7 +82,7 @@ export default function ClozeDrill({ line, drill, showTranslation, allOpen, onJu
           ? <span key={i}>{part.value}</span>
           : <Blank key={i} text={part.answer} revealed={revealed} onFlip={flip} />)}
       </div>
-      {revealed && explanation}
+      {revealed ? explanation : notesStatus}
     </div>
   );
 }

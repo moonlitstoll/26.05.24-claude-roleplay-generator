@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { decodeIds, findByTitle, matchesTitle, orderSaved, toggleFavorite, touchRecent } from '../savedList';
-import { sessionTitle } from '../sessionTitle';
+import { sessionSubtitle, sessionTitle } from '../sessionTitle';
 
 const list = [
   { id: 'a', input: '편의점에서 주먹밥 사기' },
@@ -47,6 +47,27 @@ describe('title of a script made without a topic', () => {
     const found = (query: string) => findByTitle([...list, made], query).map(s => s.id);
     expect(found('옥상')).toEqual(['d']);
     expect(found('임의')).toEqual(['c']);
+  });
+});
+
+describe('scripts made on one topic', () => {
+  const topic = '카페에서 주문하기';
+  const say = (translation: string) => [{ translation }];
+  const first = { id: '1', input: topic, sets: [{ situation: '우산을 두고 간 손님', script: say('저기요') }] };
+  const second = { id: '2', input: topic, sets: [{ situation: '첫 출근한 점원', script: say('어서 오세요') }] };
+  const old = { id: '3', input: topic, sets: [{ script: say('따뜻한 걸로\\n주세요') }] };
+
+  it('are told apart by the line under the name: the scene, or the first line when there is none', () => {
+    expect([first, second, old].map(sessionSubtitle)).toEqual(['우산을 두고 간 손님', '첫 출근한 점원', '따뜻한 걸로 주세요']);
+  });
+  it('has no line that only repeats the name, and none when there is nothing to show', () => {
+    expect(sessionSubtitle({ input: 'Random Topic', sets: [{ situation: '옥상 빨래', script: say('네') }] })).toBe('');
+    expect(sessionSubtitle({ input: '밥 먹었어?', sets: [{ script: say('밥 먹었어?') }] })).toBe('');
+    expect(sessionSubtitle({ input: topic, sets: [] })).toBe('');
+  });
+  it('are found by that line too', () => {
+    expect(findByTitle([first, second, old], '출근').map(s => s.id)).toEqual(['2']);
+    expect(findByTitle([first, second, old], '카페').map(s => s.id)).toEqual(['1', '2', '3']);
   });
 });
 

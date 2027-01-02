@@ -1,0 +1,61 @@
+// The model is made up: nothing is sent out, nothing is paid. Time runs on a fake clock.
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { classifyGeminiError, generateContentWithRetry, parseModelJson } from '../gemini';
+
+let sent: number;
+let answer: (n: number, signal?: AbortSignal | null) => Promise<Response>;
+beforeEach(() => {
+  sent = 0;
+  vi.useFakeTimers();
+  for (const m of ['warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => answer(++sent, init.signal));
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const model = () => new GoogleGenerativeAI('made-up').getGenerativeModel({ model: 'm' }, { timeout: 45000 });
+const says = (text: string) => Response.json({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] });
+const later = (ms: number, signal?: AbortSignal | null) => new Promise<void>((ok, no) => {
+  const t = setTimeout(ok, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('The operation was aborted', 'AbortError')); });
+});
+/** Runs to the end; gives what was thrown (if anything) and the seconds it took. */
+async function run() {
+  const startedAt = Date.now();
+  let end: { error?: unknown; seconds: number } | undefined;
+  const done = (error?: unknown) => { end = { error, seconds: (Date.now() - startedAt) / 1000 }; };
+  generateContentWithRetry(model(), 'x', { validate: r => parseModelJson(r) }).then(() => done(), done);
+  while (!end) await vi.advanceTimersByTimeAsync(250);
+  return end;
+}
+
+describe('refused for what it says', () => {
+  const refusals: [string, object][] = [
+    ...['RECITATION', 'SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].map((r): [string, object] => [r, { candidates: [{ finishReason: r }] }]),
+    ['the prompt itself', { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }],
+  ];
+  it.each(refusals)('%s: one request, and the input is what to change', async (_name, body) => {
+    answer = async () => Response.json(body);
+    const { error } = await run();
+    expect(sent).toBe(1);
+    expect(classifyGeminiError(error)).toMatchObject({ reason: 'bad_request', retryable: false, status: 400 });
+  });
+  it('a broken answer is still asked for again', async () => {
+    answer = async n => says(n === 1 ? '{' : '{"a":1}');
+    expect((await run()).error).toBeUndefined();
+    expect(sent).toBe(2);
+  });
+});
+
+describe('the 60 seconds of the server', () => {
+  it('a slow broken answer, then a slower one: given up in time', async () => {
+    answer = async (n, signal) => { await later(n === 1 ? 21000 : 40000, signal); return says(n === 1 ? '{' : '{"a":1}'); };
+    const { error, seconds } = await run();
+    expect(error).toBeDefined();
+    expect(seconds).toBeLessThan(58);
+  });
+  it('the first answer may take as long as before', async () => {
+    answer = async (_n, signal) => { await later(44000, signal); return says('{"a":1}'); };
+    expect((await run()).error).toBeUndefined();
+  });
+});

@@ -1,6 +1,6 @@
 // The saved list: which scripts have a star, the order, and finding one by name.
 // There is one order, made here: what plays next (playlist.ts) follows the list on screen.
-import { sessionTitle } from './sessionTitle';
+import { sessionSubtitle, sessionTitle } from './sessionTitle';
 
 // Kept beside the other choices in localStorage, so saved scripts (IndexedDB) stay exactly as they are.
 export const FAVORITES_KEY = 'roleplay_favorites';
@@ -44,5 +44,6 @@ export function orderSaved<T extends { id: string }>(list: T[], favorites: strin
   return [...all.filter(s => favorites.includes(s.id)), ...all.filter(s => !favorites.includes(s.id))];
 }
 
-export const findByTitle = <T extends { input: string; sets?: { situation?: string }[] }>(list: T[], query: string): T[] =>
-  list.filter(s => matchesTitle(sessionTitle(s.input, s.sets?.[0]?.situation), query));
+/** By the name or the line under it. */
+export const findByTitle = <T extends Parameters<typeof sessionSubtitle>[0]>(list: T[], query: string): T[] =>
+  list.filter(s => matchesTitle(sessionTitle(s.input, s.sets?.[0]?.situation), query) || matchesTitle(sessionSubtitle(s), query));
