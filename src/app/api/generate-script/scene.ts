@@ -145,8 +145,9 @@ const TIE_WORDS: [string, Tie[]][] = [
   ['동료', ['coworker']],
   ['이웃', ['neighbor']],
 ];
-// The word has to name one of the two ("친구와", "친구 둘이"), not just come up ("친구 생일 선물").
-const ONE_OF_TWO = '(?:들)?(?:이랑|끼리|사이|와|과|랑|하고|에게|한테|께|가|이|의 대화| ?(?:둘|두 ?명|두 ?사람))';
+// The word has to name one of the two ("친구와", "친구 둘이"), not just come up ("친구 생일 선물", "엄마가 좋아하는 꽃").
+// A word for two people at once ("부부") may also simply be the subject.
+const ONE_OF_TWO = '(?:(?:들)?(?:이랑|끼리|사이|와|과|랑|하고|(?:에게|한테|께)(?! ?(?:줄|드릴))|의 대화| ?(?:둘|두 ?명|두 ?사람))|들이|(?<=부부|연인|커플|형제|자매|남매)(?:가|이|의))';
 
 /** The ties a typed topic asks for; undefined when it leaves the two people open. */
 export const tiesInTopic = (topic: string): Tie[] | undefined =>

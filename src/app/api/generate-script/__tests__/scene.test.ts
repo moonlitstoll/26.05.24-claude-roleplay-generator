@@ -339,6 +339,10 @@ describe('a topic that says who the two people are', () => {
   it('a topic that only mentions someone, or nobody, still gives all kinds of people', () => {
     expect(tiesInTopic('친구 생일 선물 고르기')).toBeUndefined();
     expect(tiesInTopic('식당에서 앞치마 요청')).toBeUndefined();
+    expect(tiesInTopic('엄마가 좋아하는 꽃 사기')).toBeUndefined();
+    expect(tiesInTopic('친구에게 줄 선물 고르기')).toBeUndefined();
+    expect(tiesInTopic('친구가 추천한 식당 예약하기')).toBeUndefined();
+    expect(tiesInTopic('친구들이 여행 계획 짜기')).toBeDefined();
     expect(drawn('세탁소에 옷 맡기기').size).toBeGreaterThan(20);
   });
   it('the request tells the model to keep the people of the topic', () => {
