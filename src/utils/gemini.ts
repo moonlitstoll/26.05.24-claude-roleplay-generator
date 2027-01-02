@@ -7,6 +7,10 @@ export type GeminiFailReason =
     | 'network'
     | 'bad_output'
     | 'bad_request'
+    | 'no_credit'
+    | 'bad_key'
+    | 'no_model'
+    | 'blocked'
     | 'other';
 
 export interface GeminiFailure {
@@ -48,7 +52,17 @@ export function classifyGeminiError(error: unknown): GeminiFailure {
     }
     // Refused for its content: the same text is refused again, so the user has to change it.
     if (/\bwas blocked\b/.test(message)) {
-        return { reason: 'bad_request', retryable: false, status: 400, message };
+        return { reason: 'blocked', retryable: false, status: 400, message };
+    }
+    // Before the rate limit: waiting does not bring credit back.
+    if (status === 402 || /credits? (?:are|is|has been|have been) (?:depleted|exhausted)/i.test(message)) {
+        return { reason: 'no_credit', retryable: false, status: 402, message };
+    }
+    if (status === 401 || status === 403) {
+        return { reason: 'bad_key', retryable: false, status: 403, message };
+    }
+    if (status === 404) {
+        return { reason: 'no_model', retryable: false, status: 404, message };
     }
     if (status === 429 || /Resource exhausted|Too Many Requests/i.test(message)) {
         return { reason: 'rate_limit', retryable: true, status: 429, message };

@@ -38,7 +38,7 @@ describe('refused for what it says', () => {
     answer = async () => Response.json(body);
     const { error } = await run();
     expect(sent).toBe(1);
-    expect(classifyGeminiError(error)).toMatchObject({ reason: 'bad_request', retryable: false, status: 400 });
+    expect(classifyGeminiError(error)).toMatchObject({ reason: 'blocked', retryable: false, status: 400 });
   });
   it('a broken answer is still asked for again', async () => {
     answer = async n => says(n === 1 ? '{' : '{"a":1}');
