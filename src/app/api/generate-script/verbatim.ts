@@ -10,20 +10,24 @@ const LABEL = String.raw`\p{L}[\p{L}\p{M}]{0,11}(?: [\p{L}\p{M}\p{N}]{1,12}){0,3
 const IN_FRONT = new RegExp(String.raw`(^|[.!?…]+\s+)(?:\s*(?:${TIME}|${LABEL})\s*)+`, 'gu');
 // The number above the time in a subtitle file.
 const SUBTITLE_NUMBER = new RegExp(String.raw`^\s*\d+\s*\n(?=${TIME})`, 'gmu');
+const KOREAN = /[가-힣]/;
+const KOREAN_NOTE = /[([][^()[\]\n]*[가-힣][^()[\]\n]*[)\]]/g;
 
 /**
  * Sentence analysis must take the typed text as it is, but the model is only told to. These are the typed sentences
- * that did not come back word for word. Typed Korean is translated first, so there is nothing to compare.
+ * that did not come back word for word. A typed Korean sentence is translated first, so there is nothing to compare;
+ * a Korean note in brackets is passed over, and the sentence beside it is compared.
  */
 export function alteredSentences(typed: string, script: { text: string }[]): string[] {
-  if (/[가-힣]/.test(typed)) return [];
   const got = ` ${words(script.map(l => l.text).join(' '))} `;
   return typed
+    .normalize('NFC')
+    .replace(KOREAN_NOTE, ' ')
     .replace(SUBTITLE_NUMBER, '')
     // The next speaker on the same line, without a full stop before.
     .replace(/[^\S\n]+(?=[A-Z]:\s)/g, '\n')
     .split('\n')
     .flatMap(line => line.replace(IN_FRONT, '$1').split(/[.!?…]+(?=\s|$)/))
     .map(s => s.trim())
-    .filter(s => words(s) && !got.includes(` ${words(s)} `));
+    .filter(s => words(s) && !KOREAN.test(s) && !got.includes(` ${words(s)} `));
 }

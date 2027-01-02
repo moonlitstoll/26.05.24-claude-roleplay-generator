@@ -43,6 +43,11 @@ describe('sentence analysis: what came back against what was typed', () => {
   it('a word inside another word does not count as there', () => {
     expect(alteredSentences('I can', lines('I cannot'))).toEqual(['I can']);
   });
+  it('Korean notes beside the sentences: the sentences are still compared', () => {
+    const typed = 'I like tea. (차가 좋아)\nI like milk (우유가 좋아).\n엄마: I like rice.\n밥 먹었어?';
+    expect(alteredSentences(typed, lines('I like tea.', 'I like milk.', 'I like rice.', 'Did you eat?'))).toEqual([]);
+    expect(alteredSentences(typed, lines('I like tea.', 'Did you eat?'))).toEqual(['I like milk', 'I like rice']);
+  });
   it('Korean is translated first, so it is not compared', () => {
     expect(alteredSentences('밥 먹었어?', lines('Em ăn cơm chưa?'))).toEqual([]);
   });
