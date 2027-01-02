@@ -32,6 +32,7 @@ describe('sentence analysis: what came back against what was typed', () => {
     expect(alteredSentences('1.\nXin chào\n2.\nCảm ơn', lines('Xin chào', 'Cảm ơn'))).toEqual([]);
     expect(alteredSentences('1: Xin chào\n2: Cảm ơn', lines('Xin chào', 'Cảm ơn'))).toEqual([]);
     expect(alteredSentences('1: Xin chào\n2:\nCảm ơn nhé', lines('Xin chào', 'Cảm ơn'))).toEqual(['Cảm ơn nhé']);
+    expect(alteredSentences('1: Xin chào\n2: Chào em\n1: Khoẻ không?\n2: Khoẻ', lines('Xin chào', 'Chào em', 'Khoẻ không?', 'Khoẻ'))).toEqual([]);
     expect(alteredSentences('Em bao nhiêu tuổi?\n25.\nCòn anh?\n30.', lines('Em bao nhiêu tuổi?', 'Còn anh?'))).toEqual(['25', '30']);
     expect(alteredSentences('7:30\nVề nhà', lines('Về nhà'))).toEqual(['7:30']);
   });

@@ -43,10 +43,10 @@ export function alteredSentences(typed: string, script: { text: string }[]): str
     .filter((l, i) => !(subtitles && /^\d+$/.test(l) && regex(`^${SPAN}`).test(lines[i + 1] ?? '')))
     // The space: a name alone on its line ("Lan:") is then read like one with words behind it.
     .map(l => l.replace(regex(`^${TIMES}`), '') + ' ');
-  // "1." alone on its line, or "1: Hi": a list only when the numbers go up one by one; "25." may be an answer.
+  // "1." alone on its line, or "1: Hi": a list only when the numbers go up one by one, or start over; "25." may be an answer.
   const MARK = /^(\d{1,3}) ?(?:[.)] $|:(?!\d) ?)/;
   const marks = untimed.flatMap(l => l.match(MARK)?.[1] ?? []);
-  if (marks.length > 1 && marks.every((n, i) => +n === +marks[0] + i)) untimed = untimed.map(l => l.replace(MARK, ''));
+  if (marks.length > 1 && marks.every((n, i) => !i || +n === +marks[i - 1] + 1 || (n === marks[0] && n !== marks[i - 1]))) untimed = untimed.map(l => l.replace(MARK, ''));
 
   // With one speaker named, other words before a colon are names too; alone they may be the sentence itself.
   const names = untimed.reduce((n, l) => n + count(l, regex(`(?:^(?:${BULLET}|${NUMBER})?|${AFTER_END})${LONG_NAME}|(?:^| )${LETTER_NAME}`, 'g')), 0);
