@@ -375,9 +375,11 @@ export default function Home() {
     }
   };
 
+  // The first lines are listened to while the rest are made: one file of what is there, for the same reason as below.
+  const listeningEarly = loading && isPlaying;
   useEffect(() => {
     const hasAudio = Object.keys(audioUrls).length > 0 || Object.keys(audioUrlsSouth).length > 0;
-    if (!loading && !audioLoading && !voiceRetrying && generatedSets.length > 0 && hasAudio) {
+    if ((listeningEarly || (!loading && !audioLoading)) && !voiceRetrying && generatedSets.length > 0 && hasAudio) {
       const south = language === 'Vietnamese' && vietnameseAccent === 'south';
       const activeUrls = south ? { ...audioUrls, ...audioUrlsSouth } : { ...audioUrlsSouth, ...audioUrls };
       const count = Object.keys(activeUrls).length;
@@ -389,7 +391,7 @@ export default function Home() {
         if (mergedKeyRef.current !== key) mergeAudio(activeUrls, key, lineGap);
       }
     }
-  }, [loading, audioLoading, voiceRetrying, audioUrls, audioUrlsSouth, totalSentences, language, vietnameseAccent, lineGap, generatedSets]);
+  }, [listeningEarly, loading, audioLoading, voiceRetrying, audioUrls, audioUrlsSouth, totalSentences, language, vietnameseAccent, lineGap, generatedSets]);
 
   // --- URL Resolution Helper ---
   const getUrlForIndex = React.useCallback((index: number) => {
@@ -470,18 +472,26 @@ export default function Home() {
     });
   }, [playbackSpeed, activeElement, dispatch]);
 
+  const fileTimelineRef = useRef<TimelineSegment[]>([]);
   // The merged player's file. Set by hand, not as a React prop: when the next roleplay's file was made ahead it
   // is put in at once and playing, and setting the same file again would restart it.
   useEffect(() => {
     const el = mergedAudioRef.current;
-    if (!el || !mergedAudioUrl || el.getAttribute('src') === mergedAudioUrl) return;
+    if (!el || !mergedAudioUrl) return;
+    const was = fileTimelineRef.current.find(s => s.index === currentSentenceIndexRef.current);
+    fileTimelineRef.current = audioTimeline;
+    if (el.getAttribute('src') === mergedAudioUrl) return;
     // A new merge of the script that is playing (another gap chosen, a voice added): carry on at the same line.
     // Paused too: a new file starts at 0, which would take the place to the first line.
     const same = activePlayerRef.current === 'Merged';
     const resume = same && !el.paused;
+    // At the same place in the line, or at its start when its voice is another one now.
+    const now = audioTimeline.find(s => s.index === currentSentenceIndexRef.current);
+    const length = now ? now.end - now.start : 0;
+    const into = was && Math.abs(was.end - was.start - length) < 0.001 ? Math.min(Math.max(el.currentTime - was.start, 0), length) : 0;
     el.src = mergedAudioUrl;
     // 1 ms in: the browser rounds the time down, and with no gap that is still the line before.
-    if (same) el.currentTime = (audioTimeline.find(s => s.index === currentSentenceIndexRef.current)?.start ?? 0) + 0.001;
+    if (same) el.currentTime = (now?.start ?? 0) + into + 0.001;
     if (resume) startAudio(el);
   }, [mergedAudioUrl, audioTimeline, startAudio]);
 
@@ -846,6 +856,15 @@ export default function Home() {
     };
 
     const handleEnded = () => {
+      // The end of the lines made so far, not of the roleplay: on with the next one, or wait for it.
+      if (audioLoadingRef.current && repeatModeRef.current !== 'sentence') {
+        const at = currentSentenceIndexRef.current;
+        const next = getNextStep(at, totalSentences, generatedSetsRef.current, repeatModeRef.current);
+        if (next && next.index > at) { handlersRef.current.playSentence(next.index); return; }
+        resumeAfterRef.current = at;
+        dispatch({ type: 'SET_PLAYING', payload: false });
+        return;
+      }
       // The file ends with the silence after the last line, so the next roleplay can start straight away.
       if (playsOn(repeatModeRef.current)) {
         roleplayNavRef.current.go(1, true);
@@ -874,7 +893,7 @@ export default function Home() {
       mAudio.removeEventListener('timeupdate', handleTimeUpdate);
       mAudio.removeEventListener('ended', handleEnded);
     };
-  }, [audioTimeline, isMergedMode]);
+  }, [audioTimeline, isMergedMode, getNextStep, totalSentences]);
 
   useEffect(() => {
     if (mergedAudioRef.current) mergedAudioRef.current.playbackRate = playbackSpeed;
@@ -1937,7 +1956,7 @@ export default function Home() {
         className="hidden"
         preload="auto"
         playsInline
-        loop={isMergedMode && repeatMode === 'session'}
+        loop={isMergedMode && repeatMode === 'session' && !loading}
       />
 
       {totalSentences > 0 && (
