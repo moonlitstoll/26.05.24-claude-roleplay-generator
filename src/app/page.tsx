@@ -227,6 +227,9 @@ export default function Home() {
   const languageRef = useRef(language);
   const isGeneratingRef = useRef(false);
   const startedEarlyRef = useRef(false);
+  // Listening to a new script reached the end of the voices made so far: the line to go on after once the rest are in.
+  const resumeAfterRef = useRef<number | null>(null);
+  const audioLoadingRef = useRef(false);
   // The script exactly as it was opened from the saved list: nothing to save until it changes.
   const openedSetsRef = useRef<GeneratedSet[] | null>(null);
   const deletedIdsRef = useRef<Set<string>>(new Set());
@@ -237,6 +240,8 @@ export default function Home() {
   // Word notes received since the app was opened, by script, and the scripts still waiting for some.
   const notesRef = useRef<Map<string, Map<number, WordAnalysisObj[]>>>(new Map());
   const notesComingRef = useRef<Set<string>>(new Set());
+  // The copy written last: the list on screen is read again only a moment later.
+  const newestSavedRef = useRef<SavedSession | null>(null);
   // History saves run one after another so an older snapshot cannot overwrite a newer one.
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   // Listening on: the name of the merged file that is loaded, the next roleplay's file made ahead (and the one
@@ -488,9 +493,11 @@ export default function Home() {
   }, [isPlaying, getUrlForIndex, activeElement, startAudio, dispatch, clearPendingStart]);
 
   const makingVoices = audioLoading || voiceRetrying;
+  useEffect(() => { audioLoadingRef.current = audioLoading; }, [audioLoading]);
   const playSentence = React.useCallback((index: number) => {
     if (index < 0 || index >= totalSentences) return;
     clearPendingStart();
+    resumeAfterRef.current = null;
 
     const url = getUrlForIndex(index);
     if (!url) {
@@ -538,6 +545,11 @@ export default function Home() {
     const nextStep = getNextStep(currIdx, total, generatedSetsRef.current, repeatModeRef.current);
     // After the last line: a longer silence, then the next roleplay, or this one again.
     const wrapped = !nextStep || nextStep.index <= currIdx;
+    if (wrapped && audioLoadingRef.current) {
+      resumeAfterRef.current = currIdx;
+      dispatch({ type: 'SET_PLAYING', payload: false });
+      return;
+    }
     if (wrapped && playsOn(repeatModeRef.current)) {
       afterSilence(ROLEPLAY_GAP, () => roleplayNavRef.current.go(1, true));
       return;
@@ -573,7 +585,8 @@ export default function Home() {
     const move = stepLine(currentSentenceIndex, totalSentences, i => !!getUrlForIndex(i), repeatModeRef.current, 1);
     // Past the last line when everything plays: the next roleplay.
     // (Treated like the end of the roleplay: a short press means "next line", so an unsaved script is not left.)
-    if (move && 'roleplay' in move) roleplayNavRef.current.go(1, true);
+    if (move && 'roleplay' in move && audioLoadingRef.current) setToast({ message: STILL_MAKING_VOICES, type: 'error' });
+    else if (move && 'roleplay' in move) roleplayNavRef.current.go(1, true);
     else if (move) playSentence(move.line);
     else setToast({ message: makingVoices ? STILL_MAKING_VOICES : '이 대본에는 음성이 없어요', type: 'error' });
   }, [currentSentenceIndex, totalSentences, getUrlForIndex, playSentence, makingVoices]);
@@ -1022,6 +1035,19 @@ export default function Home() {
     ));
   };
 
+  /** Writes the notes received for a script into its saved copy, after the saves before it, so neither overwrites the other. */
+  const storeNotes = (setId: string) => {
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      const notes = notesRef.current.get(setId);
+      const saved = notes && !deletedIdsRef.current.has(setId) ? await getSession(setId) : undefined;
+      if (!notes || !saved) return;
+      const next = { ...saved, sets: saved.sets.map(set => ({ ...set, script: addNotes(set.script, notes) })) };
+      await saveSession(next);
+      newestSavedRef.current = next;
+      loadHistory();
+    }).catch(e => console.error('[Analysis] could not be saved:', e));
+  };
+
   /**
    * Fetches word analysis for `targets` (segment indices) of one set, a few lines per request,
    * several requests at a time. Each batch is written into the script as soon as it arrives.
@@ -1031,20 +1057,12 @@ export default function Home() {
    */
   const runAnalysis = async (setId: string, script: ScriptItem[], targets: number[], lang: string) => {
     if (targets.length === 0) return;
-    const isStale = () => deletedIdsRef.current.has(setId);
     const onScreen = () => activeSetIdRef.current === setId;
+    // Deleting a script leaves it on screen, where its notes still belong.
+    const isStale = () => deletedIdsRef.current.has(setId) && !onScreen();
     const notes = notesRef.current.get(setId) ?? new Map<number, WordAnalysisObj[]>();
     notesRef.current.set(setId, notes);
     notesComingRef.current.add(setId);
-    // After the saves before it, so neither overwrites the other.
-    const storeNotes = () => {
-      saveChainRef.current = saveChainRef.current.then(async () => {
-        const saved = isStale() ? undefined : await getSession(setId);
-        if (!saved) return;
-        await saveSession({ ...saved, sets: saved.sets.map(set => ({ ...set, script: addNotes(set.script, notes) })) });
-        loadHistory();
-      }).catch(e => console.error('[Analysis] could not be saved:', e));
-    };
     const lines = script.map((l, i) => ({
       index: l.segmentIndex ?? i,
       speaker: l.speaker,
@@ -1071,7 +1089,7 @@ export default function Home() {
         const byIndex = new Map((data.items || []).map(item => [item.index, item.word_analysis]));
         byIndex.forEach((analysis, index) => notes.set(index, analysis));
         if (onScreen()) setGeneratedSets(prev => prev.map(set => (set.id === setId ? { ...set, script: addNotes(set.script, byIndex) } : set)));
-        else storeNotes();
+        else storeNotes(setId);
         return batch.filter(idx => !byIndex.has(idx));
       } catch (e) {
         console.error('[Analysis] batch failed:', batch, e);
@@ -1191,6 +1209,7 @@ export default function Home() {
     setAlteredNotice(null);
     activeSetIdRef.current = null;
     isGeneratingRef.current = true;
+    resumeAfterRef.current = null;
 
     try {
       const newSets: GeneratedSet[] = [];
@@ -1278,12 +1297,9 @@ export default function Home() {
       const savingId = generatedSets[0].id;
       const readBlobs = () => {
         const saveMap = async (map: AudioMap) => {
-          const blobMap: { [key: number]: Blob } = {};
-          for (const [k, url] of Object.entries(map)) {
-            const b = await fetch(url).then(r => r.blob());
-            blobMap[Number(k)] = b;
-          }
-          return blobMap;
+          // All at once: one after another, those still waiting would find their link gone.
+          const entries = await Promise.all(Object.entries(map).map(async ([k, url]) => [k, await fetch(url).then(r => r.blob())] as const));
+          return Object.fromEntries(entries) as { [key: number]: Blob };
         };
 
         return Promise.all([saveMap(audioUrls), saveMap(audioUrlsSouth)]);
@@ -1311,6 +1327,7 @@ export default function Home() {
           return;
         }
         await saveSession(session);
+        newestSavedRef.current = session;
         manualSaveRef.current = false;
         setUnsavedId(prev => (prev === savingId ? null : prev));
         loadHistory();
@@ -1333,7 +1350,13 @@ export default function Home() {
 
       if (isGeneratingRef.current && !loading && !audioLoading) {
         isGeneratingRef.current = false;
-        if (getUrlForIndex(0) && !startedEarlyRef.current) playSentence(0);
+        const after = resumeAfterRef.current;
+        if (!startedEarlyRef.current) {
+          if (getUrlForIndex(0)) playSentence(0);
+        } else if (after !== null) {
+          const next = generatedSets[0].script.findIndex((_, i) => i > after && getUrlForIndex(i));
+          if (next > 0) playSentence(next);
+        }
       }
     }
   }, [loading, audioLoading, generatedSets, audioUrls, audioUrlsSouth, saveAttempt]);
@@ -1345,7 +1368,8 @@ export default function Home() {
    * it was never opened or was heard to the end.
    * False when it could not be opened now.
    */
-  const loadSession = (session: SavedSession, { auto = false, startAt }: { auto?: boolean; startAt?: number } = {}) => {
+  const loadSession = (listed: SavedSession, { auto = false, startAt }: { auto?: boolean; startAt?: number } = {}) => {
+    const session = newestSavedRef.current?.id === listed.id ? newestSavedRef.current : listed;
     const voices = sessionAudio(session);
     const from = startAt ?? startLine(decodeLinePositions(readLocal(LINE_POS_KEY))[session.id], lineCount(session), i => i in voices);
     autoplayIdRef.current = null;
@@ -1363,6 +1387,11 @@ export default function Home() {
       ...set,
       script: reopenLines(set.script, notesRef.current.get(set.id), notesComingRef.current.has(set.id)),
     }));
+    // Notes the saved copy still lacks (its last save did not go through): written now.
+    session.sets.forEach(set => {
+      const notes = notesRef.current.get(set.id);
+      if (notes && set.script.some(l => !l.word_analysis && l.segmentIndex != null && notes.has(l.segmentIndex))) storeNotes(set.id);
+    });
     activeSetIdRef.current = sets[0]?.id ?? null;
     openedSetsRef.current = sets;
     setUnsavedId(null);
