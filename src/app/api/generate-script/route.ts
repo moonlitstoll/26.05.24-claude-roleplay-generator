@@ -6,7 +6,6 @@ import {
   classifyGeminiError,
   modelTuning,
   BadModelOutputError,
-  ANSWER_BY_MS,
   GEMINI_REQUEST_TIMEOUT_MS,
 } from '@/utils/gemini';
 import { resolveModel } from '@/constants/models';
@@ -22,7 +21,8 @@ import { ExpressionPlan, ExpressionReport, checkExpressions, drawScene, expressi
 // 300 at most on this plan. The page waits a little longer than this (GIVE_UP_SECONDS in utils/apiRetry).
 export const maxDuration = 150;
 
-// A second try for left-out expressions has to end by ANSWER_BY_MS too, or the first script would be lost with it.
+// A second try for left-out expressions ends this long after the request began: the first script is ready and waits for it.
+const SECOND_TRY_BY_MS = 55000;
 const SECOND_TRY_MIN_MS = 15000;
 
 const RequestSchema = z.object({
@@ -148,13 +148,13 @@ export async function POST(req: NextRequest) {
     // Some expressions were left out: one more script, once, and the one that has more of them is kept.
     const missed = missedOf(data.expressions);
     const took = Date.now() - startedAt;
-    const timeLeft = ANSWER_BY_MS - took;
+    const timeLeft = SECOND_TRY_BY_MS - took;
     // It takes about as long as the first one: when it could not be ready, it would be paid and waited for in vain.
     if (missed.length > 0 && answers < 2 && timeLeft >= Math.max(SECOND_TRY_MIN_MS, took * 1.2)) {
       console.warn(`[API] ${missed.length} of ${expressions.length} expressions left out, writing the script once more`);
       try {
         const second = await generateContentWithRetry(
-          modelWithin(Math.min(timeLeft, GEMINI_REQUEST_TIMEOUT_MS)),
+          modelWithin(timeLeft),
           prompt + expressionPrompt(expressions, { scene, monologue, missed }),
           { validate, maxRetries: 0 },
         );

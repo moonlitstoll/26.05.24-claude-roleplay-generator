@@ -99,12 +99,20 @@ describe('a slow Google', () => {
     expect([server, google]).toEqual([1, 1]);
   });
   it('a second script for a missing expression does not come in time: the first one is shown', async () => {
-    answer = (n, signal) => after(n === 1 ? 50 : 500, () => say(good), signal);
-    expect((await makeScript({ expressions: ['bó tay'] })).data).toBeTruthy();
-    expect([server, google]).toEqual([1, 2]);
+    for (const seconds of [8, 20]) {
+      google = server = 0;
+      answer = (n, signal) => after(n === 1 ? seconds : 500, () => say(good), signal);
+      const from = Date.now();
+      let shown = 0;
+      const made = postJsonWithRetry('/api/generate-script', { apiKey: 'own-key', input: 'hi', expressions: ['bó tay'] }).then(data => { shown = Date.now() - from; return data; });
+      await vi.advanceTimersByTimeAsync(300000);
+      expect(await made).toBeTruthy();
+      expect([server, google]).toEqual([1, 2]);
+      expect(shown).toBeLessThan(57000);
+    }
   });
   it('no second script is paid for when it could not be ready in time', async () => {
-    for (const seconds of [80, 110]) {
+    for (const seconds of [30, 80, 110]) {
       google = server = 0;
       answer = (_n, signal) => after(seconds, () => say(good), signal);
       expect((await makeScript({ expressions: ['bó tay'] })).data).toBeTruthy();
