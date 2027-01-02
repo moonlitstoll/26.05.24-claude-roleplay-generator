@@ -283,6 +283,7 @@ export default function Home() {
   useEffect(() => {
     if (audioRefA.current) audioRefA.current.playbackRate = playbackSpeed;
     if (audioRefB.current) audioRefB.current.playbackRate = playbackSpeed;
+    if (mergedAudioRef.current) mergedAudioRef.current.playbackRate = playbackSpeed;
   }, [playbackSpeed, isPlaying]);
 
   const clearPendingStart = React.useCallback(() => {
@@ -650,6 +651,7 @@ export default function Home() {
     const b = audioRefB.current;
     if (!spot || !url || !merged || !a || !b) return;
     clearPendingStart();
+    resumeAfterRef.current = null;
     currentSentenceIndexRef.current = spot.index;
     autoplayFromRef.current = spot.index; // a script still waiting for its file starts here
 
@@ -856,13 +858,12 @@ export default function Home() {
     };
 
     const handleEnded = () => {
-      // The end of the lines made so far, not of the roleplay: on with the next one, or wait for it.
-      if (audioLoadingRef.current && repeatModeRef.current !== 'sentence') {
-        const at = currentSentenceIndexRef.current;
-        const next = getNextStep(at, totalSentences, generatedSetsRef.current, repeatModeRef.current);
-        if (next && next.index > at) { handlersRef.current.playSentence(next.index); return; }
-        resumeAfterRef.current = at;
-        dispatch({ type: 'SET_PLAYING', payload: false });
+      // The end of the lines made so far, not of the roleplay: the silence after them again, until the file with the
+      // rest takes over at this place. Never stopped: the phone refuses a later start while another app is in front.
+      const last = audioTimeline[audioTimeline.length - 1];
+      if (last && (audioLoadingRef.current || isMerging) && repeatModeRef.current !== 'sentence') {
+        mAudio.currentTime = last.end;
+        mAudio.play().catch(console.error);
         return;
       }
       // The file ends with the silence after the last line, so the next roleplay can start straight away.
@@ -893,7 +894,7 @@ export default function Home() {
       mAudio.removeEventListener('timeupdate', handleTimeUpdate);
       mAudio.removeEventListener('ended', handleEnded);
     };
-  }, [audioTimeline, isMergedMode, getNextStep, totalSentences]);
+  }, [audioTimeline, isMergedMode, isMerging]);
 
   useEffect(() => {
     if (mergedAudioRef.current) mergedAudioRef.current.playbackRate = playbackSpeed;
@@ -1956,7 +1957,7 @@ export default function Home() {
         className="hidden"
         preload="auto"
         playsInline
-        loop={isMergedMode && repeatMode === 'session' && !loading}
+        loop={isMergedMode && repeatMode === 'session' && !loading && !isMerging}
       />
 
       {totalSentences > 0 && (
