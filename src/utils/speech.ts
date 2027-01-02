@@ -46,6 +46,14 @@ export const FREE_VOICES: Record<SpeechLanguage, Record<Gender, [string, string]
 const FREE_ATTEMPTS = 5;
 // No new attempt after this long: the server function itself only lives 60s.
 const FREE_BUDGET_MS = 20000;
+/**
+ * The service can also go silent: no refusal, no answer. Waiting for it line by line took 74s for eight lines, past
+ * those 60s, and the lines already read were lost with it (2027-01-02). So when a line gets no answer and no other
+ * line got one meanwhile, every line goes straight to the spare voice for this long.
+ */
+const FREE_SILENT_MS = 30000;
+let freeSilentUntil = 0;
+let freeAnsweredAt = 0;
 
 export interface SpeakerVoice { gender: Gender; nth: 0 | 1 }
 type Audio = { data: string; mime: string };
@@ -139,6 +147,8 @@ export async function speakFree(text: string, language: SpeechLanguage, voice: S
   const name = FREE_VOICES[language][voice.gender][voice.nth];
   const startedAt = Date.now();
   for (let attempt = 1; ; attempt++) {
+    if (Date.now() < freeSilentUntil) throw new Error('the free voices are not answering');
+    const askedAt = Date.now();
     try {
       const reader = new EdgeTTS({
         voice: name, lang: LANG_CODE[language],
@@ -147,8 +157,13 @@ export async function speakFree(text: string, language: SpeechLanguage, voice: S
       const chunks: Buffer[] = [];
       for await (const chunk of reader.streamAudio(text)) if (Buffer.isBuffer(chunk)) chunks.push(chunk);
       if (chunks.length === 0) throw new Error('empty audio');
+      freeAnsweredAt = Date.now();
       return { data: Buffer.concat(chunks).toString('base64'), mime: 'audio/mpeg' };
     } catch (error) {
+      if (/timed out/i.test(String(error)) && freeAnsweredAt < askedAt) {
+        freeSilentUntil = Date.now() + FREE_SILENT_MS;
+        throw error;
+      }
       // 403 = the service changed its rules; asking again cannot help.
       if (attempt >= FREE_ATTEMPTS || Date.now() - startedAt > FREE_BUDGET_MS || /403/.test(String(error))) throw error;
       await pause(500 * attempt);
