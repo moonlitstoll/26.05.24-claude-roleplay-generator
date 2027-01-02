@@ -91,17 +91,23 @@ const RETRY_WAITS_MS: Record<'rate_limit' | 'default', number[]> = {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 // The server answers or is cut off within 60s; past this the connection itself is dead.
-const GIVE_UP_MS = 70000;
+// Counted second by second, not with one long timer: a phone stops the page while another app is open, and on waking
+// up the overdue timer ran before the answer that had come meanwhile was read, and threw it away. A stopped page
+// counts as one second at most.
+const GIVE_UP_SECONDS = 70;
 
 async function postJsonOnce<T>(url: string, body: unknown): Promise<T> {
   const giveUp = new AbortController();
-  const timer = setTimeout(() => giveUp.abort(), GIVE_UP_MS);
+  let seconds = 0;
+  const timer = setInterval(() => {
+    if (++seconds >= GIVE_UP_SECONDS) giveUp.abort();
+  }, 1000);
   try {
     return await postJson<T>(url, body, giveUp.signal);
   } catch (e) {
     throw giveUp.signal.aborted ? new ApiError('No answer in time.', 'timeout', true) : e;
   } finally {
-    clearTimeout(timer);
+    clearInterval(timer);
   }
 }
 

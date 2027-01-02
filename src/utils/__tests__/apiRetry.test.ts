@@ -45,6 +45,54 @@ describe('an answer that never comes', () => {
   });
 });
 
+describe('a phone that stops the page while another app is open', () => {
+  // On waking up, a timer that is overdue fires once, however long the page stood still; then the waiting answer is read.
+  let clock: number;
+  let timers: { id: number; at: number; every?: number; run: () => void }[];
+  let arrive: (res: Response) => void;
+  const pass = (ms: number) => {
+    clock += ms;
+    for (const t of [...timers].filter(t => t.at <= clock)) {
+      if (t.every) t.at = clock + t.every;
+      else timers = timers.filter(o => o !== t);
+      t.run();
+    }
+  };
+  const add = (every: boolean) => (run: () => void, ms: number) => {
+    timers.push({ id: timers.length + 1, at: clock + ms, every: every ? ms : undefined, run });
+    return timers.length;
+  };
+  const drop = (id: number) => { timers = timers.filter(t => t.id !== id); };
+  beforeEach(() => {
+    vi.useRealTimers();
+    clock = 0;
+    timers = [];
+    vi.stubGlobal('setTimeout', add(false));
+    vi.stubGlobal('setInterval', add(true));
+    vi.stubGlobal('clearTimeout', drop);
+    vi.stubGlobal('clearInterval', drop);
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => new Promise((ok, no) => {
+      arrive = ok;
+      init.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError')));
+    }));
+  });
+
+  it('an answer that came meanwhile is kept, even after ten minutes away', async () => {
+    const answer = postJsonWithRetry('/x', {}).catch(e => e);
+    for (let s = 0; s < 5; s++) pass(1000);
+    pass(600000);
+    arrive(Response.json({ script: 'here' }));
+    expect(await answer).toEqual({ script: 'here' });
+    expect(timers).toEqual([]);
+  });
+  it('the time the page does run still counts, so a dead connection ends', async () => {
+    const answer = postJsonWithRetry('/x', {}).catch(e => e);
+    pass(600000);
+    for (let s = 0; s < 300; s++) pass(1000);
+    expect((await answer).reason).toBe('timeout');
+  });
+});
+
 describe('what the user is told', () => {
   const said = (reason: string, message = 'made up') => userMessage(new ApiError(message, reason as never, false));
   it('names the real cause, not the text that was typed', () => {
