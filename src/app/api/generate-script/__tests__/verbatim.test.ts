@@ -26,6 +26,15 @@ describe('sentence analysis: what came back against what was typed', () => {
   it('a speaker called by up to four words, or by a number', () => {
     expect(alteredSentences('Nhân viên lễ tân: Xin chào\nNgười 2: Chào em', lines('Xin chào', 'Chào em'))).toEqual([]);
   });
+  it('a name or a number on a line of its own, and a number with a colon', () => {
+    expect(alteredSentences('A:\nXin chào\nB:\nChào chị', lines('Xin chào', 'Chào chị'))).toEqual([]);
+    expect(alteredSentences('Lan: \nXin chào\nNhân viên lễ tân:\nChào chị', lines('Xin chào', 'Chào chị'))).toEqual([]);
+    expect(alteredSentences('1.\nXin chào\n2.\nCảm ơn', lines('Xin chào', 'Cảm ơn'))).toEqual([]);
+    expect(alteredSentences('1: Xin chào\n2: Cảm ơn', lines('Xin chào', 'Cảm ơn'))).toEqual([]);
+    expect(alteredSentences('1: Xin chào\n2:\nCảm ơn nhé', lines('Xin chào', 'Cảm ơn'))).toEqual(['Cảm ơn nhé']);
+    expect(alteredSentences('Em bao nhiêu tuổi?\n25.\nCòn anh?\n30.', lines('Em bao nhiêu tuổi?', 'Còn anh?'))).toEqual(['25', '30']);
+    expect(alteredSentences('7:30\nVề nhà', lines('Về nhà'))).toEqual(['7:30']);
+  });
   it('the times of a subtitle', () => {
     const typed = '[00:12] Hello there\n00:15 Bye\n(1:02:03) A: See you\n00:00:01,000 --> 00:00:04,000\nTake care';
     expect(alteredSentences(typed, lines('Hello there', 'Bye', 'See you', 'Take care'))).toEqual([]);
