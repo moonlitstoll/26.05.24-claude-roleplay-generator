@@ -245,6 +245,8 @@ export default function Home() {
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const mergeJobRef = useRef(0);
   const mergedUrlRef = useRef<string | null>(null);
+  // A new merged file that waits for listening to go on.
+  const heldFileRef = useRef<(() => void) | null>(null);
   // Id of the set currently on screen; word notes for another one go straight to its saved copy.
   const activeSetIdRef = useRef<string | null>(null);
   // Word notes received since the app was opened, by script, and the scripts still waiting for some.
@@ -354,6 +356,11 @@ export default function Home() {
       }
 
       const { blob, timeline: wavTimeline } = await mergeAudioToWav(blobs, { gap, tail: ROLEPLAY_GAP });
+      // Paused: the old file stays until listening goes on. Changing it now takes the play button off the lock screen.
+      const el = mergedAudioRef.current;
+      if (activePlayerRef.current === 'Merged' && el?.paused && !el.ended && el.getAttribute('src')) {
+        await new Promise<void>(resolve => { heldFileRef.current = resolve; });
+      }
       if (isStale()) return;
       const mappedTimeline = wavTimeline.map((item, i) => ({
         ...item,
@@ -707,6 +714,9 @@ export default function Home() {
     const cleanups = players.flatMap(([audio, key]) => {
       if (!audio) return [];
       const onPlay = () => {
+        // In the background the phone first has to take this start in: a second later it let another file follow.
+        if (heldFileRef.current) setTimeout(heldFileRef.current, document.visibilityState === 'visible' ? 0 : 1000);
+        heldFileRef.current = null;
         if (activePlayerRef.current !== key) return;
         dispatch({ type: 'SET_PLAYING', payload: true });
       };
