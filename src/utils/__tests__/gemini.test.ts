@@ -46,3 +46,16 @@ describe('refused for what it says', () => {
     expect(sent).toBe(2);
   });
 });
+
+describe('the 60 seconds of the server', () => {
+  it('a slow broken answer, then a slower one: given up in time', async () => {
+    answer = async (n, signal) => { await later(n === 1 ? 21000 : 40000, signal); return says(n === 1 ? '{' : '{"a":1}'); };
+    const { error, seconds } = await run();
+    expect(error).toBeDefined();
+    expect(seconds).toBeLessThan(58);
+  });
+  it('the first answer may take as long as before', async () => {
+    answer = async (_n, signal) => { await later(44000, signal); return says('{"a":1}'); };
+    expect((await run()).error).toBeUndefined();
+  });
+});

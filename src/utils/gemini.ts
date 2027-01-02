@@ -27,6 +27,8 @@ export class BadModelOutputError extends Error {
 
 // Per-request timeout handed to the SDK. Kept under the 60s Vercel function limit.
 export const GEMINI_REQUEST_TIMEOUT_MS = 45000;
+// A second request waits only until this long after the first one began, so the route still answers by itself.
+const ANSWER_BY_MS = 56000;
 
 /**
  * Sorts a Gemini failure into "worth retrying" (rate limit, server overload, network, timeout,
@@ -104,7 +106,9 @@ export async function generateContentWithRetry<T = GenerateContentResult>(
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
-            const result = await model.generateContent(prompt);
+            const result = await model.generateContent(prompt, attempt > 0
+                ? { timeout: Math.min(GEMINI_REQUEST_TIMEOUT_MS, ANSWER_BY_MS - (Date.now() - startedAt)) }
+                : undefined);
             return validate ? validate(result) : (result as unknown as T);
         } catch (error: unknown) {
             lastError = error;
