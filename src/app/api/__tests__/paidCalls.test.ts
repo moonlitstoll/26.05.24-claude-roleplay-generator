@@ -1,0 +1,92 @@
+// How many requests reach Google for one tap: the page's helper and the route together, on a fake clock.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { NextRequest } from 'next/server';
+import { POST as script } from '../generate-script/route';
+import { POST as analysis } from '../generate-analysis/route';
+import { postJsonWithRetry, userMessage } from '../../../utils/apiRetry';
+
+const ROUTES: Record<string, (req: NextRequest) => Promise<Response>> = { '/api/generate-script': script, '/api/generate-analysis': analysis };
+const say = (answer: unknown) => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+const refuse = (status: number) => Response.json({ error: { message: 'made up' } }, { status });
+const script1 = (text: string) => ({ situation: 'x', speakers: {}, script: [{ speaker: 'A', text, translation: '안녕' }] });
+const good = script1('Xin chào');
+const mixed = script1('"안녕" nghĩa là gì?');
+
+let google: number;
+let server: number;
+let answer: (n: number) => Response;
+let lost: boolean;
+beforeEach(() => {
+  google = server = 0;
+  lost = false;
+  vi.useFakeTimers();
+  vi.stubEnv('GEMINI_API_KEY', '');
+  for (const m of ['log', 'warn', 'error'] as const) vi.spyOn(console, m).mockImplementation(() => {});
+  vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit) => {
+    const route = ROUTES[String(url)];
+    if (route) {
+      server++;
+      const res = await route(new NextRequest('http://localhost' + url, { method: 'POST', body: init.body as string }));
+      if (lost) throw new TypeError('Failed to fetch');
+      return res;
+    }
+    if (!String(url).startsWith('https://generativelanguage.googleapis.com')) throw new Error('outside address: ' + url);
+    return answer(++google);
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+const tap = async (url: string, body: object) => {
+  const result = postJsonWithRetry<unknown>(url, { apiKey: 'own-key', ...body }).then(data => ({ data, error: undefined }), error => ({ data: undefined, error }));
+  await vi.advanceTimersByTimeAsync(300000);
+  return result;
+};
+const makeScript = (body: object = {}) => tap('/api/generate-script', { input: 'hi', ...body });
+
+describe('a script', () => {
+  it('a good answer: once', async () => {
+    answer = () => say(good);
+    expect((await makeScript()).data).toBeTruthy();
+    expect([server, google]).toEqual([1, 1]);
+  });
+  it('answers that cannot be used: twice at most, and the page does not start over', async () => {
+    answer = () => say(mixed);
+    expect(userMessage((await makeScript()).error)).toContain('AI 답을 읽지 못했어요');
+    expect([server, google]).toEqual([1, 2]);
+  });
+  it('a bad answer and then a missing expression: still twice', async () => {
+    answer = n => say(n === 1 ? mixed : good);
+    expect((await makeScript({ expressions: ['bó tay'] })).data).toBeTruthy();
+    expect([server, google]).toEqual([1, 2]);
+  });
+  it('an expression left out of a good answer: one more, as before', async () => {
+    answer = () => say(good);
+    await makeScript({ expressions: ['bó tay'] });
+    expect([server, google]).toEqual([1, 2]);
+  });
+  it('the answer is lost on the way: not made again by itself, and the cost is said', async () => {
+    answer = () => say(good);
+    lost = true;
+    expect(userMessage((await makeScript()).error)).toMatch(/연결이 끊겼어요.*요금/);
+    expect([server, google]).toEqual([1, 1]);
+  });
+  it('Google is busy or over the limit (nothing is charged): the page waits and asks, three times in all', async () => {
+    for (const status of [429, 503]) {
+      google = server = 0;
+      answer = () => refuse(status);
+      await makeScript();
+      expect([server, google]).toEqual([3, 3]);
+    }
+  });
+  it('a bad answer and then a busy Google: the page does not start over', async () => {
+    answer = n => (n % 2 ? say(mixed) : refuse(503));
+    await makeScript();
+    expect([server, google]).toEqual([1, 2]);
+  });
+});
+
+it('word notes that cannot be read: twice at most', async () => {
+  answer = () => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"items": [' }] } }] });
+  await tap('/api/generate-analysis', { lines: [{ index: 0, speaker: 'A', text: 'chào' }], targets: [0] });
+  expect([server, google]).toEqual([1, 2]);
+});

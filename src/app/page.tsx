@@ -935,7 +935,7 @@ export default function Home() {
         const data = await postJsonWithRetry<VoiceResponse>(
           '/api/generate-audio',
           { segments: batch.map(({ idx, text, speaker }) => ({ idx, text, speaker })), speakers, language: lang, engine: voiceEngine, voiceModel, region, apiKey, password: accessPassword },
-          { retries: 1, isCancelled: isStale },
+          { retries: 1, free: voiceEngine === 'free', isCancelled: isStale },
         );
         if (isStale()) return;
         const made = data.segments.filter(s => s.audioContent);
@@ -996,6 +996,7 @@ export default function Home() {
    * Fetches word analysis for `targets` (segment indices) of one set, a few lines per request,
    * several requests at a time. Each batch is written into the script as soon as it arrives.
    * Lines the model skipped are asked for once more; whatever is still missing is marked failed.
+   * A request that failed is not sent again by itself: it may be paid for already ([다시 받기] asks again).
    */
   const runAnalysis = async (setId: string, script: ScriptItem[], targets: number[], lang: string) => {
     if (targets.length === 0) return;
@@ -1008,6 +1009,8 @@ export default function Home() {
       role: l.role?.slice(0, 40),
     }));
 
+    const failed = new Set<number>();
+    /** The lines the model skipped. */
     const requestBatch = async (batch: number[]): Promise<number[]> => {
       try {
         const data = await postJsonWithRetry<AnalysisResponse>(
@@ -1031,7 +1034,8 @@ export default function Home() {
         console.error('[Analysis] batch failed:', batch, e);
         // Errors that a retry cannot fix (bad key, bad request) are worth showing right away.
         if (!isStale() && e instanceof ApiError && !e.retryable) showError(userMessage(e));
-        return batch;
+        batch.forEach(idx => failed.add(idx));
+        return [];
       }
     };
 
@@ -1058,8 +1062,8 @@ export default function Home() {
     if (isStale()) return;
 
     setAnalysisNote('');
-    if (missing.length > 0) {
-      const failed = new Set(missing);
+    missing.forEach(idx => failed.add(idx));
+    if (failed.size > 0) {
       patchScriptLines(setId, line =>
         line.segmentIndex != null && failed.has(line.segmentIndex) && !line.word_analysis
           ? { ...line, analysisStatus: 'failed' }
@@ -1680,7 +1684,7 @@ export default function Home() {
           <AlertTriangle size={14} className="shrink-0" />
           <span className="flex-1 min-w-0 font-medium leading-tight">
             {voicelessLines.length > 0
-              ? `음성이 없는 문장이 ${voicelessLines.length}개 있어요.`
+              ? `음성이 없는 문장이 ${voicelessLines.length}개 있어요.${voiceEngine === 'gemini' ? ' 다시 만들면 요금이 나갈 수 있어요.' : ''}`
               : '남녀 목소리를 만들지 못해 예비 목소리 하나로 읽어요.'}
           </span>
           <button onClick={retryVoices} disabled={voiceRetrying} className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 dark:bg-amber-500/25 dark:hover:bg-amber-500/40 text-white dark:text-amber-100 font-bold transition-colors">

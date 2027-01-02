@@ -123,7 +123,10 @@ export async function POST(req: NextRequest) {
         : scene ? expressionScenePrompt(recentSituations, language, region)
         : scenePrompt(drawDirection(language), recentSituations, language, region));
 
+    // Answers that came back, each one paid for: two at most for one request.
+    let answers = 0;
     const validate = (result: GenerateContentResult) => {
+      answers++;
       const json = parseModelJson<DialogueResult>(result);
       if (!Array.isArray(json?.script) || !json.script.some(line => line?.text?.trim())) {
         throw new BadModelOutputError('Model returned an empty script');
@@ -146,7 +149,7 @@ export async function POST(req: NextRequest) {
     // Some expressions were left out: one more script, once, and the one that has more of them is kept.
     const missed = missedOf(data.expressions);
     const timeLeft = ANSWER_BY_MS - (Date.now() - startedAt);
-    if (missed.length > 0 && timeLeft >= SECOND_TRY_MIN_MS) {
+    if (missed.length > 0 && answers < 2 && timeLeft >= SECOND_TRY_MIN_MS) {
       console.warn(`[API] ${missed.length} of ${expressions.length} expressions left out, writing the script once more`);
       try {
         const second = await generateContentWithRetry(

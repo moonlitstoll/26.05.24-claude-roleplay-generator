@@ -1,6 +1,6 @@
-// Browser-side POST helper with retries for failures that are worth another try
-// (rate limit, server overload, timeout, dropped connection, unusable model output).
-// The server only retries briefly because a serverless function lives 60s; the longer waits happen here.
+// Browser-side POST helper. It asks again by itself only when nothing was charged (rate limit, busy server).
+// A dropped connection or a late answer may be paid for already, and the server has asked twice for an answer
+// it could not use: those are left to the user's [다시 시도].
 
 export type FailReason =
   | 'rate_limit'
@@ -43,8 +43,8 @@ export const API_KEY_MESSAGE = 'API 키가 없거나 맞지 않아요. 설정에
 const FAIL_REASON_MESSAGE: Record<FailReason, string> = {
   rate_limit: '요청 한도를 넘었어요. 잠시 뒤 다시 해 주세요.',
   overloaded: 'AI 서버가 붐벼요. 잠시 뒤 다시 해 주세요.',
-  timeout: '응답이 너무 늦어요. 다시 해 주세요.',
-  network: '연결이 끊겼어요. 인터넷을 확인해 주세요.',
+  timeout: '응답이 너무 늦어요. 다시 하면 요금이 한 번 더 나갈 수 있어요.',
+  network: '연결이 끊겼어요. 다시 하면 요금이 한 번 더 나갈 수 있어요.',
   bad_output: 'AI 답을 읽지 못했어요. 다시 해 주세요.',
   bad_request: '요청을 처리하지 못했어요. 입력 내용을 확인해 주세요.',
   password_missing: '접속 비밀번호를 설정에 넣어 주세요.',
@@ -70,6 +70,8 @@ export interface RetryInfo {
   attempt: number;
   waitMs: number;
 }
+
+const NOT_CHARGED: readonly FailReason[] = ['rate_limit', 'overloaded'];
 
 // Wait before retry N (index 0 = first retry). Rate limits need a longer pause to clear.
 const RETRY_WAITS_MS: Record<'rate_limit' | 'default', number[]> = {
@@ -124,19 +126,22 @@ export async function postJsonWithRetry<T>(
   body: unknown,
   options: {
     retries?: number;
+    /** The request costs nothing (free voices), so any passing failure is tried again. */
+    free?: boolean;
     onRetry?: (info: RetryInfo) => void;
     /** Checked before each retry; return true to give up quietly (e.g. the user started a new generation). */
     isCancelled?: () => boolean;
   } = {}
 ): Promise<T> {
-  const { retries = 2, onRetry, isCancelled } = options;
+  const { retries = 2, free = false, onRetry, isCancelled } = options;
 
   for (let attempt = 0; ; attempt++) {
     try {
       return await postJsonOnce<T>(url, body);
     } catch (e) {
       const err = e instanceof ApiError ? e : new ApiError(String(e), 'other', false);
-      if (!err.retryable || attempt >= retries || isCancelled?.()) throw err;
+      const again = free ? err.retryable : NOT_CHARGED.includes(err.reason);
+      if (!again || attempt >= retries || isCancelled?.()) throw err;
 
       const waits = err.reason === 'rate_limit' ? RETRY_WAITS_MS.rate_limit : RETRY_WAITS_MS.default;
       const waitMs = waits[Math.min(attempt, waits.length - 1)] + Math.random() * 1000;

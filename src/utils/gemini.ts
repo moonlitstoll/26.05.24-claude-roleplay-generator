@@ -78,8 +78,9 @@ export function modelTuning(modelName: string, temperature: number): Record<stri
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
- * Calls Gemini and retries quick, transient failures (rate limit, 5xx, network, unusable output).
- * Timeouts are not retried here: the serverless function only lives 60s, so the caller (browser) retries those.
+ * Calls Gemini, and once more when the answer came but could not be used. Nothing else is asked again here:
+ * a busy Google or the rate limit is waited out by the browser, so the two do not multiply (it was 3 x 3 requests),
+ * and a dropped or late answer may be paid for already, so the user decides.
  * `validate` lets the caller turn an unusable answer into a retryable failure by throwing BadModelOutputError.
  */
 export async function generateContentWithRetry<T = GenerateContentResult>(
@@ -93,32 +94,33 @@ export async function generateContentWithRetry<T = GenerateContentResult>(
         validate?: (result: GenerateContentResult) => T;
     } = {}
 ): Promise<T> {
-    const { maxRetries = 2, initialDelay = 1500, budgetMs = 25000, validate } = options;
+    const { maxRetries = 1, initialDelay = 1500, budgetMs = 25000, validate } = options;
     const modelName = (model as unknown as { model?: string }).model || 'unknown-model';
     const startedAt = Date.now();
-    let lastError: unknown;
+    let unusable: unknown;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
             const result = await model.generateContent(prompt);
             return validate ? validate(result) : (result as unknown as T);
         } catch (error: unknown) {
-            lastError = error;
             const failure = classifyGeminiError(error);
             const delay = initialDelay * Math.pow(2, attempt) + Math.random() * 1000;
             const outOfTime = Date.now() - startedAt + delay > budgetMs;
 
-            if (!failure.retryable || failure.reason === 'timeout' || attempt >= maxRetries || outOfTime) {
+            if (failure.reason !== 'bad_output' || attempt >= maxRetries || outOfTime) {
                 console.error(`[Gemini][${modelName}] Failed after ${attempt + 1} attempt(s) (${failure.reason}):`, failure.message);
-                throw error;
+                // After a paid answer, a busy Google is not reported as such: the browser would start over and pay again.
+                throw unusable ?? error;
             }
+            unusable = error;
 
             console.warn(`[Gemini][${modelName}] Attempt ${attempt + 1} failed (${failure.reason}). Retrying in ${Math.round(delay)}ms...`);
             await sleep(delay);
         }
     }
 
-    throw lastError;
+    throw unusable;
 }
 
 /** Parses the model's JSON answer; a broken answer becomes a retryable BadModelOutputError. */
