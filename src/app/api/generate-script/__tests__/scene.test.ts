@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AREAS, CLOSE_SPEECH, ELDER_SPEECH, KINDS, LOCAL, PURPOSES } from '../materials';
-import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt, topicScenePrompt, drawTurn, vietnameseCall } from '../scene';
+import { Direction, Person, TIES, Tie, cleanSituation, drawDirection, expressionScenePrompt, isMixed, scenePrompt, topicScenePrompt, drawTurn, tiesInTopic, vietnameseCall } from '../scene';
 import { SCENE_DIALOGUE_SCHEMA, getBaseInstruction } from '../prompts';
 import { RECENT_SITUATIONS, recentSituations } from '../../../../utils/recentSituations';
 
@@ -319,5 +319,30 @@ describe('the scenes sent back with a request', () => {
   it('are those made without a topic when none is typed', () => {
     expect(recentSituations(saved)).toEqual(['빈 주제 1', '빈 주제 2']);
     expect(recentSituations(saved, '  ')).toEqual(['빈 주제 1', '빈 주제 2']);
+  });
+});
+
+describe('a topic that says who the two people are', () => {
+  const drawn = (topic: string) => new Set(Array.from({ length: 300 }, (_, i) => drawDirection('Vietnamese', seeded(i), tiesInTopic(topic)).tie));
+  it('close friends are always friends', () => {
+    for (const tie of drawn('친한 친구 둘이 주말 계획 세우기')) expect(TIES[tie].call).toBe('friend');
+  });
+  it('each word gives its own tie, the longer word first', () => {
+    const only = (topic: string) => [...drawn(topic)];
+    expect(only('엄마와 아들이 저녁 메뉴 정하기')).toEqual(['parent']);
+    expect(only('시어머니와 며느리의 명절 준비')).toEqual(['parentInLaw']);
+    expect(only('남자친구와 기념일 계획')).toEqual(['couple']);
+    expect(only('부부가 이사할 집 고르기')).toEqual(['spouse']);
+    expect(only('직장 동료와 점심 고르기')).toEqual(['coworker']);
+    expect(only('친구의 부모님께 인사드리기')).toEqual(['friendParent']);
+  });
+  it('a topic that only mentions someone, or nobody, still gives all kinds of people', () => {
+    expect(tiesInTopic('친구 생일 선물 고르기')).toBeUndefined();
+    expect(tiesInTopic('식당에서 앞치마 요청')).toBeUndefined();
+    expect(drawn('세탁소에 옷 맡기기').size).toBeGreaterThan(20);
+  });
+  it('the request tells the model to keep the people of the topic', () => {
+    const text = topicScenePrompt('친한 친구 둘이 주말 계획 세우기', drawDirection('Vietnamese', seeded(3)), drawTurn(seeded(4)), [], 'Vietnamese');
+    expect(text).toContain('주제에 두 사람의 사이나 나이, 성별이 적혀 있으면 그것이 먼저다');
   });
 });

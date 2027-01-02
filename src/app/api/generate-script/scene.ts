@@ -129,9 +129,32 @@ function drawHints(language: string, tie: Tie, a: Person, b: Person, random: Ran
   return hints;
 }
 
-/** Two people for the next scene and, four times in five, loose hints. */
-export function drawDirection(language = 'Vietnamese', random: Random = Math.random): Direction {
-  const tie = oneOf(TIE_DRAW, random);
+// Words in a typed topic that say who the two are. Longer ones first: 남자친구 is no 친구, and 시어머니 no 어머니.
+const TIE_WORDS: [string, Tie[]][] = [
+  ['친구의 (?:부모님?|엄마|아빠|어머니|아버지)|친구네 (?:부모님?|엄마|아빠)', ['friendParent']],
+  ['남자 ?친구|여자 ?친구|남친|여친|애인|연인|커플', ['couple']],
+  ['시어머니|시아버지|시부모님?|장모님?|장인(?: ?어른)?|며느리|사위', ['parentInLaw']],
+  ['부부|남편|아내|와이프', ['spouse']],
+  ['엄마|아빠|어머니|아버지|부모님?', ['parent']],
+  ['할머니|할아버지', ['grandparent']],
+  ['사촌', ['cousin']],
+  ['형제|자매|남매', ['sibling']],
+  ['룸메이트|룸메', ['roommate']],
+  ['동창', ['reunion']],
+  ['친구', ['friend', 'classmate', 'roommate']],
+  ['동료', ['coworker']],
+  ['이웃', ['neighbor']],
+];
+// The word has to name one of the two ("친구와", "친구 둘이"), not just come up ("친구 생일 선물").
+const ONE_OF_TWO = '(?:들)?(?:이랑|끼리|사이|와|과|랑|하고|에게|한테|께|가|이|의 대화| ?(?:둘|두 ?명|두 ?사람))';
+
+/** The ties a typed topic asks for; undefined when it leaves the two people open. */
+export const tiesInTopic = (topic: string): Tie[] | undefined =>
+  TIE_WORDS.find(([words]) => new RegExp(`(?:${words})${ONE_OF_TWO}`).test(topic))?.[1];
+
+/** Two people for the next scene and, four times in five, loose hints. `ties`: only these, when the topic names them. */
+export function drawDirection(language = 'Vietnamese', random: Random = Math.random, ties?: Tie[]): Direction {
+  const tie = oneOf(ties ?? TIE_DRAW, random);
   const { call, age, gap, ageB: ownAgeB, parts } = TIES[tie];
   const ageA = between(age, random);
   const ageB = gap ? ageA + between(gap, random) : between(ownAgeB ?? age, random);
@@ -340,7 +363,7 @@ export function topicScenePrompt(
   const extra = hints.find(h => !['shape', 'inner'].includes(KINDS[h.kind]?.group ?? ''));
   const rules = [
     `사용자가 적은 주제는 "${topic.replace(/"/g, "'")}"이다. 주제는 반드시 지킨다. 같은 주제로 여러 번 만들기 때문에, 그 주제에서 맨 먼저 떠오르는 뻔한 장면을 그대로 쓰지 말고 이번 사람과 전개로 다른 장면을 만든다. 억지로 별나게 꾸미지는 않는다.`,
-    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 이 사람들로 주제를 풀어 본다. 주제가 정해 놓은 사람(예: 주제에 손님과 점원, 엄마와 아들이 나오면)과 어긋나 도저히 맞지 않을 때만 이 사이를 버리고 주제에 맞는 사람을 정하되, 그때도 나이·성격·사정을 흔하지 않게 정한다. 일로 맺어진 사이가 일터 밖에서 만나면 둘이 왜 함께 있는지 대사에 자연스럽게 드러낸다.`,
+    `두 사람: A는 ${who(a)}, B는 ${who(b)}. 사이: ${TIES[tie].label}. 이 사람들로 주제를 풀어 본다. 단, 주제에 두 사람의 사이나 나이, 성별이 적혀 있으면 그것이 먼저다. 위 설정에서 그것과 다른 것은 버린다. 주제가 정해 놓은 사람(예: 주제에 손님과 점원, 엄마와 아들이 나오면)과 어긋나 도저히 맞지 않을 때만 이 사이를 버리고 주제에 맞는 사람을 정하되, 그때도 나이·성격·사정을 흔하지 않게 정한다. 일로 맺어진 사이가 일터 밖에서 만나면 둘이 왜 함께 있는지 대사에 자연스럽게 드러낸다.`,
     `이번 전개: ${hint(turn)}. 이 전개가 대화의 중심이다. 이 일 때문에 대화가 흘러가고 끝나야 하며, "걱정 → 부탁 → 고맙다"처럼 밋밋하게 흘러가지 않는다. 전개가 주제와 도저히 맞지 않으면 비슷한 무게의 다른 전개로 바꾼다.`,
     extra ? `곁들일 실마리: ${hint(extra)}. 이야기를 떠올리는 데만 쓰고, 주제나 전개와 어긋나면 버린다.` : '',
     'A와 B는 정해진 사람 그대로 말한다. 그 자리의 직원 같은 다른 사람의 역할을 대신하지 않는다. 그런 사람은 대사 밖에 있다고 치거나, A나 B가 그 사람에게 말을 거는 것으로만 나온다.',
@@ -350,7 +373,7 @@ export function topicScenePrompt(
     const ab = vietnameseCall(a, b, tie, region, rough);
     const ba = vietnameseCall(b, a, tie, region, rough);
     rules.push(
-      `호칭: 위 사이를 그대로 쓰면 A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 하고 B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 사이를 바꿨으면 아래 안내대로 정한다. 어느 쪽이든 A와 B가 서로 말할 때 자기를 부르는 말과 상대를 부르는 말은 처음 정한 하나씩만 끝까지 쓴다. cô였다가 chị가 되거나 tôi였다가 em이 되는 식으로 중간에 바꾸지 않는다. 직원처럼 다른 사람에게 말할 때만 그 사람에게 맞는 호칭을 따로 쓴다.`,
+      `호칭: 위 사이를 그대로 쓰면 A는 자기를 ${ab.self}, 상대를 ${ab.other}라고 하고 B는 자기를 ${ba.self}, 상대를 ${ba.other}라고 한다. 사이나 성별을 바꿨으면 아래 안내대로 정한다. 어느 쪽이든 A와 B가 서로 말할 때 자기를 부르는 말과 상대를 부르는 말은 처음 정한 하나씩만 끝까지 쓴다. cô였다가 chị가 되거나 tôi였다가 em이 되는 식으로 중간에 바꾸지 않는다. 직원처럼 다른 사람에게 말할 때만 그 사람에게 맞는 호칭을 따로 쓴다.`,
       ...addressGuide(south),
       speechRule(region),
       ...(south ? ['남부 말로 쓴다: đấy 대신 đó, nhé 대신 nha, thế 대신 vậy, 문장 끝의 này 대신 nè, Vâng 대신 Dạ.'] : []),
